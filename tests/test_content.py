@@ -114,3 +114,26 @@ def test_model_answer_values_match_the_saved_results():
     assert sorted(got) == sorted(want), 'exercises added or removed: update tests/expected_results.json'
     changed = sorted(k for k in want if got[k] != want[k])
     assert changed == [], 'model answers whose values changed: ' + ', '.join(changed)
+
+
+@pytest.mark.parametrize('ds', DATASETS)
+def test_text_comparisons_ignore_case_like_mysql(ds):
+    """MySQL's default collation ignores case, so every text column is declared COLLATE NOCASE."""
+    import re, sqlite3
+    c = sqlite3.connect(':memory:')
+    c.executescript(open(os.path.join(ROOT, 'datasets', ds + '.sql'), encoding='utf-8').read())
+    loose = []
+    for (name, sql) in c.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'"):
+        for col in c.execute('SELECT name, type FROM pragma_table_info(?)', (name,)):
+            if re.match(r'(VAR)?CHAR|TEXT', col[1], re.I) and not re.search(r'\b%s\s+\w+(\s*\(\s*\d+\s*\))?\s+COLLATE\s+NOCASE' % re.escape(col[0]), sql, re.I):
+                loose.append('%s.%s' % (name, col[0]))
+    # digits, dates and money-as-text in the sign-up tables: case never matters there
+    allowed = {'phone', 'signup_date', 'sku', 'diagnosis_code', 'first_order_value', 'membership_fee', 'pledge_amount', 'amount_requested', 'deposit_paid'}
+    assert [x for x in loose if x.split('.')[1] not in allowed] == [], ds
+
+
+def test_sales_matches_text_in_any_case():
+    import sqlite3
+    c = sqlite3.connect(':memory:')
+    c.executescript(open(os.path.join(ROOT, 'datasets', 'sales.sql'), encoding='utf-8').read())
+    assert c.execute("SELECT COUNT(*) FROM customers WHERE country = 'usa'").fetchone()[0] == 16
