@@ -885,3 +885,9 @@ def test_whole_number_percentages_are_accepted(app, solution):
     assert state == 'ok', text
     app.open_exercise('m02-e05', 'healthcare')                       # its model answer used to lose the decimals
     assert app.check(solution('m02', 5, 'healthcare'))[0] == 'ok'
+
+
+def test_share_image_is_served_as_an_image_not_the_app(base_url):
+    from urllib.request import urlopen
+    with urlopen(base_url + 'og-image.png') as r:
+        assert r.headers['Content-Type'] == 'image/png' and r.read(8) == b'\x89PNG\r\n\x1a\n'

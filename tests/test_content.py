@@ -137,3 +137,16 @@ def test_sales_matches_text_in_any_case():
     c = sqlite3.connect(':memory:')
     c.executescript(open(os.path.join(ROOT, 'datasets', 'sales.sql'), encoding='utf-8').read())
     assert c.execute("SELECT COUNT(*) FROM customers WHERE country = 'usa'").fetchone()[0] == 16
+
+
+def test_shared_links_get_a_title_description_and_image():
+    import struct
+    page = open(need(os.path.join(ROOT, 'dist', 'index.html')), encoding='utf-8').read()
+    head = page.split('</head>')[0]
+    for tag in ('og:type', 'og:site_name', 'og:url', 'og:title', 'og:description', 'og:image', 'og:image:width', 'og:image:height', 'twitter:card'):
+        assert '"%s"' % tag in head, tag
+    assert 'content="https://gagequery.pages.dev/og-image.png"' in head
+    assert 'real-world datasets' not in page, 'the datasets are invented: call them realistic'
+    png = open(os.path.join(ROOT, 'dist', 'og-image.png'), 'rb').read()
+    assert png[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II', png[16:24]) == (1200, 627)
+    assert len(png) < 5 * 1024 * 1024, 'LinkedIn rejects share images over 5 MB'
