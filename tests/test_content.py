@@ -103,3 +103,50 @@ def test_postgresql_snippets_on_dialect_cards_really_run():
     result = json.loads(out.stdout.strip().splitlines()[-1])
     assert result['problems'] == [], result['problems']
     assert result['checked'] >= 6
+
+
+def test_model_answer_values_match_the_saved_results():
+    """Row counts are not enough: a model answer can return the right number of rows with wrong values.
+    If a change is meant to alter answers, copy build/results_digest.json to tests/expected_results.json
+    and say in the commit which exercises changed and why."""
+    got = json.load(open(need(os.path.join(BUILD, 'results_digest.json')), encoding='utf-8'))
+    want = json.load(open(os.path.join(ROOT, 'tests', 'expected_results.json'), encoding='utf-8'))
+    assert sorted(got) == sorted(want), 'exercises added or removed: update tests/expected_results.json'
+    changed = sorted(k for k in want if got[k] != want[k])
+    assert changed == [], 'model answers whose values changed: ' + ', '.join(changed)
+
+
+@pytest.mark.parametrize('ds', DATASETS)
+def test_text_comparisons_ignore_case_like_mysql(ds):
+    """MySQL's default collation ignores case, so every text column is declared COLLATE NOCASE."""
+    import re, sqlite3
+    c = sqlite3.connect(':memory:')
+    c.executescript(open(os.path.join(ROOT, 'datasets', ds + '.sql'), encoding='utf-8').read())
+    loose = []
+    for (name, sql) in c.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'"):
+        for col in c.execute('SELECT name, type FROM pragma_table_info(?)', (name,)):
+            if re.match(r'(VAR)?CHAR|TEXT', col[1], re.I) and not re.search(r'\b%s\s+\w+(\s*\(\s*\d+\s*\))?\s+COLLATE\s+NOCASE' % re.escape(col[0]), sql, re.I):
+                loose.append('%s.%s' % (name, col[0]))
+    # digits, dates and money-as-text in the sign-up tables: case never matters there
+    allowed = {'phone', 'signup_date', 'sku', 'diagnosis_code', 'first_order_value', 'membership_fee', 'pledge_amount', 'amount_requested', 'deposit_paid'}
+    assert [x for x in loose if x.split('.')[1] not in allowed] == [], ds
+
+
+def test_sales_matches_text_in_any_case():
+    import sqlite3
+    c = sqlite3.connect(':memory:')
+    c.executescript(open(os.path.join(ROOT, 'datasets', 'sales.sql'), encoding='utf-8').read())
+    assert c.execute("SELECT COUNT(*) FROM customers WHERE country = 'usa'").fetchone()[0] == 16
+
+
+def test_shared_links_get_a_title_description_and_image():
+    import struct
+    page = open(need(os.path.join(ROOT, 'dist', 'index.html')), encoding='utf-8').read()
+    head = page.split('</head>')[0]
+    for tag in ('og:type', 'og:site_name', 'og:url', 'og:title', 'og:description', 'og:image', 'og:image:width', 'og:image:height', 'twitter:card'):
+        assert '"%s"' % tag in head, tag
+    assert 'content="https://gagequery.pages.dev/og-image.png"' in head
+    assert 'real-world datasets' not in page, 'the datasets are invented: call them realistic'
+    png = open(os.path.join(ROOT, 'dist', 'og-image.png'), 'rb').read()
+    assert png[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II', png[16:24]) == (1200, 627)
+    assert len(png) < 5 * 1024 * 1024, 'LinkedIn rejects share images over 5 MB'

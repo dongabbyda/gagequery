@@ -642,7 +642,6 @@ function mistakeTips(learner, solution, cmp) {
   if (cmp && cmp.missing && cmp.missing.length && (!cmp.extra || cmp.extra.length < cmp.missing.length) && /LEFT\s+JOIN/i.test(solution) && !/LEFT\s+JOIN/i.test(L) && /JOIN/i.test(L)) tips.push('Rows are missing because an INNER JOIN drops rows that have no partner. Try a LEFT JOIN, starting from the table whose rows must all appear.');
   if (cmp && (cmp.kind === 'values' || cmp.kind === 'extra') && /LEFT\s+JOIN/i.test(L) && /COUNT\(\s*\*\s*\)/i.test(L)) tips.push('With a LEFT JOIN, <code>COUNT(*)</code> counts the empty joined row as 1. Count a column from the joined table instead.');
   if (cmp && cmp.kind === 'duplicates') tips.push('Some rows appear more than once. A join can repeat a row once per match (fan-out). Check your join, or use DISTINCT or GROUP BY.');
-  if (cmp && cmp.kind === 'values' && /\b\d+\s*\/\s*\d+\b/.test(L.replace(/\d+\.\d+/g, ''))) tips.push('Dividing two whole numbers can drop the decimals in some databases. Multiply by <code>100.0</code> or <code>1.0</code> first.');
   if (cmp && (cmp.kind === 'values' || cmp.kind === 'extra' || cmp.kind === 'missing') && /ROUND\(/i.test(solution) && !/ROUND\(/i.test(L)) tips.push('The task asks for rounding. Wrap the value in <code>ROUND(value, decimals)</code>.');
   /* structural mistakes: compare the shape of the learner's query with the model answer */
   var M = solution.replace(/--[^\n]*/g, ''), kind = cmp && cmp.kind, rowsOff = kind === 'values' || kind === 'extra' || kind === 'missing' || kind === 'duplicates';
@@ -1569,7 +1568,7 @@ function viewProgress() {
   MODS.forEach(function (m) {
     var hardDone = m.exercises.some(function (e) { return e.level === 'Hard' && exState(e.id) === 'solved'; });
     tb.appendChild(h('tr', null, h('td', null, h('a', { href: '#' + m.id, text: m.number + '. ' + m.title })), h('td', { class: 'num', text: modDone(m) + ' / ' + m.exercises.length }),
-      h('td', { text: modComplete(m) ? (hardDone ? 'Complete with distinction' : 'Complete') : 'In progress' })));
+      h('td', { text: modComplete(m) ? (hardDone ? 'Complete with distinction' : 'Complete') : modStatus(m).label })));
   });
   tbl.appendChild(tb);
   p.appendChild(h('div', { class: 'grid-wrap' }, tbl));
@@ -1675,9 +1674,9 @@ function viewAbout() {
    ['Feedback that names the mistake', 'When an answer is wrong, the checker lists what already matches (columns, row count, each column’s values, order) and points at the most likely cause, such as a missing GROUP BY, a JOIN without ON, or an INNER JOIN that should be a LEFT JOIN.'],
    ['XP, levels, streaks and badges', 'Easy exercises earn 50 XP, Medium 100 and Hard 200, or half if you used the solution. Days you run or check a query count towards your streak. Everything is worked out from the progress saved in this browser.'],
    ['Practice arena', 'The arena brings back exercises you have not solved, needed the solution or hints for, or solved more than a week ago. A mixed challenge gives you an exercise you know on a dataset you have not used for it.'],
-   ['Privacy', 'Your progress stays in your browser and is never sent anywhere. Optional visit counting (GoatCounter, no cookies) and Google Analytics (cookies) run only if you allow them, and you can change your choice at any time. The full privacy notice is under Privacy in the menu.'],
+   ['Privacy', 'Your progress stays in your browser and is never sent anywhere. Optional visit counting (GoatCounter, no cookies) and Google Analytics (cookies) run only if you allow them, and you can change your choice at any time. The full privacy notice is in Settings, under Privacy.'],
    ['Reset', 'Reset code puts the starter back. Reset data restores the original tables if you changed them with INSERT, UPDATE or DELETE. Both can be undone for 10 seconds.'],
-   ['Differences from a MySQL server', 'Integer division and some date functions behave differently between databases, so the model answers multiply by 100.0 when they need decimals. Error messages and EXPLAIN output are worded differently from MySQL\u2019s. Stored procedures and triggers will be shown as reference cards in later modules.']].forEach(function (s) { p.appendChild(h('h2', { text: s[0] })); p.appendChild(h('p', { text: s[1] })); });
+   ['Differences from a MySQL server', 'Division works as in MySQL: 7 / 2 is 3.5, and 100 * a / b keeps its decimals. Some PostgreSQL and SQL Server habits differ, so the model answers sometimes write 100.0, which works everywhere. Error messages and EXPLAIN output are worded differently from MySQL\u2019s. Stored procedures and triggers will be shown as reference cards in later modules.']].forEach(function (s) { p.appendChild(h('h2', { text: s[0] })); p.appendChild(h('p', { text: s[1] })); });
   p.appendChild(h('h2', { text: 'Keyboard shortcuts' }));
   var t = h('table', { class: 'grid plain' }); var tb = h('tbody');
   [['Run', MOD_KEY + ' + Enter'], ['Check answer', MOD_KEY + ' + Shift + Enter'], ['Next hint', 'Alt + H'], ['Format SQL', 'Shift + Alt + F'], ['Autocomplete', 'Ctrl + Space'], ['Search', MOD_KEY + ' + K'], ['Leave the editor', 'Esc, then Tab']].forEach(function (r) { tb.appendChild(h('tr', null, h('td', { text: r[0] }), h('td', null, h('code', { text: r[1] })))); });

@@ -6,7 +6,7 @@ Writes  build/content.json        (bundled into the app by scripts/assemble.py)
         build/verify_report.json  (read by tests/test_content.py)
 Exits with status 1 if any example or exercise fails verification.
 """
-import json, os, re, sqlite3, sys, datetime as dt
+import hashlib, json, os, re, sqlite3, sys, datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -120,6 +120,14 @@ def connect(name):
     return c
 
 
+QUOTED = re.compile(r"""('(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`)""")
+
+
+def outside_quotes(sql, fn):
+    """Apply fn to the parts of a statement that are not inside quotes (same as outsideQuotes in src/engine.js)."""
+    return ''.join(p if i % 2 else fn(p) for i, p in enumerate(QUOTED.split(sql)))
+
+
 def rewrite(st):
     t = st.strip()
     if re.match(r'SHOW\s+TABLES$', t, re.I):
@@ -137,7 +145,8 @@ def rewrite(st):
     m = re.match(r'CREATE\s+OR\s+REPLACE\s+VIEW\s+(\w+)', t, re.I)
     if m:
         t = 'DROP VIEW IF EXISTS %s; ' % m.group(1) + re.sub(r'CREATE\s+OR\s+REPLACE\s+VIEW', 'CREATE VIEW', t, count=1, flags=re.I)
-    return t
+    # MySQL division always keeps decimals (7 / 2 = 3.5); SQLite drops them when both sides are whole numbers.
+    return outside_quotes(t, lambda s: s.replace('/', '*1.0/'))
 
 
 def split_sql(sql):
@@ -202,6 +211,22 @@ def concepts_for(mod):
 
 # ---------------------------------------------------------------- assemble + verify
 problems = []
+digests = {}
+whole_checked = 0
+
+
+def _norm(x):
+    if isinstance(x, float):
+        return int(x) if x.is_integer() else float('%.9g' % x)
+    return x
+
+
+def digest(r, ordered):
+    """A short fingerprint of a model answer's values. Unordered answers are sorted first, so SQLite versions agree."""
+    rows = [json.dumps([_norm(x) for x in row], ensure_ascii=False) for row in (r[1] if r else [])]
+    if not ordered:
+        rows.sort()
+    return hashlib.sha1(chr(10).join(rows).encode('utf-8')).hexdigest()[:16]
 modules = []
 def check_text(rules, sql):
     bare = re.sub(r'--[^\n]*', '', sql)
@@ -273,6 +298,16 @@ for number, mod in enumerate(COURSE):
                     if [x.lower() for x in r[0]] != [x.lower() for x in v['cols']]:
                         problems.append('%s %s: columns %s != %s' % (e['id'], ds, r[0], v['cols']))
                 v['rows'] = n
+                if re.search(r'\b(?:100|1|2)\.0\b', v['sql']):
+                    whole_checked += 1
+                    c4 = connect(ds)
+                    if v.get('pre'): run(c4, v['pre'], quiet=True)
+                    ra = run(c4, re.sub(r'\b(100|1|2)\.0\b', r'\1', v['sql']))
+                    if v.get('verify'): ra = run(c4, v['verify'])
+                    same = ex['order'] and not v.get('verify')
+                    if digest(ra, same) != digest(r, same):
+                        problems.append('%s %s: with whole numbers (100 instead of 100.0) the answer gives different values' % (e['id'], ds))
+                digests['%s@%s' % (e['id'], ds)] = digest(r, ex['order'] and not v.get('verify'))
                 if ex['order'] and not v.get('verify'):
                     c2 = connect(ds); c2.execute('PRAGMA reverse_unordered_selects = ON')
                     if v.get('pre'): run(c2, v['pre'], quiet=True)
@@ -310,8 +345,10 @@ os.makedirs(OUT, exist_ok=True)
 json.dump(dict(modules=modules, datasets=datasets, order=DS), open(os.path.join(OUT, 'content.json'), 'w', encoding='utf-8'), ensure_ascii=False)
 n_ex = sum(len(m['examples']) for m in modules); n_ez = sum(len(m['exercises']) for m in modules)
 report = dict(modules=len(modules), examples=n_ex, exercises=n_ez, datasets=len(DS),
-              queries_checked=(n_ex + n_ez) * len(DS), sqlite=sqlite3.sqlite_version, problems=problems)
+              queries_checked=(n_ex + n_ez) * len(DS), whole_number_variants=whole_checked, sqlite=sqlite3.sqlite_version, problems=problems)
 json.dump(report, open(os.path.join(OUT, 'verify_report.json'), 'w', encoding='utf-8'), indent=1)
+# Values of every model answer; tests/test_content.py compares them with tests/expected_results.json.
+json.dump(digests, open(os.path.join(OUT, 'results_digest.json'), 'w', encoding='utf-8'), indent=0, sort_keys=True)
 print('modules', len(modules), 'examples', n_ex, 'exercises', n_ez, 'queries checked', report['queries_checked'])
 print('problems', len(problems))
 for p in problems:

@@ -63,6 +63,21 @@ def ga_meta():
     return '<meta name="ga-measurement-id" content="%s">\n' % ga
 
 
+SITE_URL = os.environ.get('SITE_URL', 'https://gagequery.pages.dev').rstrip('/')
+
+
+def share_meta():
+    """Open Graph and Twitter tags, so a shared link shows a title, a description and public/og-image.png."""
+    if not os.path.exists(os.path.join(PUBLIC, 'og-image.png')):
+        sys.exit('public/og-image.png is missing (python scripts/make_og_image.py); the share tags must not point at a missing file.')
+    tags = [('property', 'og:type', 'website'), ('property', 'og:site_name', 'GageQuery'), ('property', 'og:url', SITE_URL + '/'),
+            ('property', 'og:title', 'GageQuery: learn SQL free in your browser'),
+            ('property', 'og:description', '17 modules, 108 exercises and 6 datasets. No sign-up and nothing to install.'),
+            ('property', 'og:image', SITE_URL + '/og-image.png'), ('property', 'og:image:width', '1200'), ('property', 'og:image:height', '627'),
+            ('property', 'og:image:alt', 'GageQuery: learn SQL free, right in your browser'), ('name', 'twitter:card', 'summary_large_image')]
+    return ''.join('<meta %s="%s" content="%s">\n' % t for t in tags)
+
+
 def csp_meta():
     """The same policy as public/_headers, as a <meta> tag, for hosts (GitHub Pages) that cannot send headers.
     frame-ancestors is not allowed in a meta policy, so it is left out here."""
@@ -113,7 +128,8 @@ def main():
     shutil.copytree(PUBLIC, DIST, dirs_exist_ok=True)
     page = ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' + csp_meta() + analytics_meta() + ga_meta() + '<meta name="gagequery-routing" content="paths">\n' +
             '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n'
-            '<meta name="description" content="GageQuery: learn SQL by doing. From your first query to a capstone business review on six real-world datasets, every answer checked in your browser.">\n'
+            '<meta name="description" content="GageQuery: learn SQL by doing. From your first query to a capstone business review on six realistic datasets, every answer checked in your browser.">\n'
+            + share_meta() +
             '<link rel="icon" href="/favicon.svg" type="image/svg+xml">\n'
             + head + '\n</head>\n<body>' + body + '</body>\n</html>\n')
     open(os.path.join(DIST, 'index.html'), 'w', encoding='utf-8').write(page)

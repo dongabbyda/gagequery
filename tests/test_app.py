@@ -857,3 +857,49 @@ def test_practice_arena_fits_a_phone(app_factory):
     assert app.page.evaluate('document.documentElement.scrollWidth') <= 390
     box = app.page.query_selector('.arena-controls').bounding_box()
     assert box['x'] >= 0 and box['x'] + box['width'] <= 390
+
+
+def playground_rows(app, sql):
+    """Run sql in the playground and return the result table as a list of rows of cell text."""
+    if not app.page.query_selector('.pg .CodeMirror, .CodeMirror') or 'playground' not in app.page.evaluate('location.pathname + location.hash'):
+        app.page.click('#rail a[data-route=playground]')
+        app.page.wait_for_selector('.CodeMirror')
+    app.page.evaluate("document.querySelectorAll('.res table.grid').forEach(e => e.remove())")
+    app.page.evaluate("s => document.querySelector('.CodeMirror').CodeMirror.setValue(s)", sql)
+    app.page.click("button:has-text('Run')")
+    app.page.wait_for_selector('.res table.grid', timeout=10000)
+    return app.page.eval_on_selector_all('.res table.grid tbody tr', 'trs => trs.map(tr => [...tr.cells].map(td => td.textContent.trim()))')
+
+
+def test_division_keeps_decimals_like_mysql(app):
+    rows = playground_rows(app, "SELECT 7/2, '1/2', 100*3/4, 10-6/4;")
+    assert rows[0][-4:] == ['3.5', '1/2', '75', '8.5'], rows
+
+
+def test_whole_number_percentages_are_accepted(app, solution):
+    app.open_exercise('m09-e04', 'sales')                            # Module 10, exercise 4
+    sql = ("SELECT employee_id, COUNT(*) AS total_orders,\n"
+           "       ROUND(100 * SUM(CASE WHEN status = 'Cancelled' THEN 1 ELSE 0 END) / COUNT(*), 1) AS pct_cancelled\n"
+           "FROM orders\nGROUP BY employee_id\nORDER BY pct_cancelled DESC, employee_id;")
+    state, text = app.check(sql)
+    assert state == 'ok', text
+    app.open_exercise('m02-e05', 'healthcare')                       # its model answer used to lose the decimals
+    assert app.check(solution('m02', 5, 'healthcare'))[0] == 'ok'
+
+
+def test_share_image_is_served_as_an_image_not_the_app(base_url):
+    from urllib.request import urlopen
+    with urlopen(base_url + 'og-image.png') as r:
+        assert r.headers['Content-Type'] == 'image/png' and r.read(8) == b'\x89PNG\r\n\x1a\n'
+
+
+def test_progress_table_shows_the_real_status_of_each_module(app_factory):
+    app = app_factory('progress')
+    app.page.wait_for_selector('table.grid.plain tbody tr')
+    status = app.page.eval_on_selector_all('table.grid.plain tbody tr', 'trs => trs.map(tr => tr.cells[2].textContent.trim())')
+    assert len(status) == 17 and status[0] == 'Up next' and set(status[1:]) == {'Not started'}, status
+    done = "'m00-e01': {state: 'solved', ds: 'sales', at: Date.now()}, 'm01-e01': {state: 'attempted', ds: 'sales', at: Date.now()}"
+    app = app_factory('progress', init_script=SEEDED % done)
+    app.page.wait_for_selector('table.grid.plain tbody tr')
+    status = app.page.eval_on_selector_all('table.grid.plain tbody tr', 'trs => trs.map(tr => tr.cells[2].textContent.trim())')
+    assert status[:3] == ['Up next', 'In progress', 'Not started'], status

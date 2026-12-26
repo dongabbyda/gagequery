@@ -39,7 +39,7 @@ node tests/check_dialects.mjs   # run the PostgreSQL snippets on the "In other d
 | `scripts/assemble.py` | Inlines everything into `dist/index.html` and `build/gagequery.artifact.html` |
 | `scripts/py.js` | Runs Python for the npm scripts: picks a working interpreter (`py`/`python` on Windows) in UTF-8 mode |
 | `scripts/serve.py` | Local static server that applies `public/_headers` |
-| `public/` | Copied into `dist/` as-is (`_headers` CSP, favicon, robots.txt) |
+| `public/` | Copied into `dist/` as-is (`_headers` CSP, favicon, robots.txt, `og-image.png` for link previews: redraw it with `python scripts/make_og_image.py`; the share tags are in `share_meta()` in `assemble.py`) |
 | `tests/` | pytest: `test_content.py` (fast) and `test_app.py` (Playwright, marker `browser`) |
 | `docs/` | `ARCHITECTURE.md`, `CONTENT_GUIDE.md`, `ROADMAP.md` |
 

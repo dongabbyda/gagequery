@@ -7,7 +7,7 @@ own browser, with no server and no sign-up.
 - **17 modules** in four phases: a 30-minute start, Fundamentals (including creating and changing tables) →
   Intermediate SQL & Analytics → Advanced SQL & Optimisation → Real-world analysis (Data Cleaning, Interview Practice with classic
   analyst questions, and a six-task capstone business review)
-- **6 real-world datasets**, switchable at any time: Sales (ShopCorp), Sport, Fashion, Politics, Finance, Healthcare
+- **6 realistic datasets** (invented companies and people), switchable at any time: Sales (ShopCorp), Sport, Fashion, Politics, Finance, Healthcare
 - **94 examples and 108 exercises**, each written for all six datasets (648 checked exercise variants)
 - **MySQL syntax, with "In other databases" cards** showing the PostgreSQL and SQL Server equivalents where they differ
 - **Smart checking:** compares results, not text; catches common mistakes (`= NULL`, fan-out joins, integer

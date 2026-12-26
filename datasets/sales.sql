@@ -18,8 +18,8 @@ DROP TABLE IF EXISTS categories;
 -- =====================================================================
 CREATE TABLE categories (
     category_id     INT PRIMARY KEY,
-    category_name   VARCHAR(50) NOT NULL,
-    description     VARCHAR(255)
+    category_name   VARCHAR(50) COLLATE NOCASE NOT NULL,
+    description     VARCHAR(255) COLLATE NOCASE
 );
 
 -- =====================================================================
@@ -27,11 +27,11 @@ CREATE TABLE categories (
 -- =====================================================================
 CREATE TABLE employees (
     employee_id     INT PRIMARY KEY,
-    first_name      VARCHAR(50) NOT NULL,
-    last_name       VARCHAR(50) NOT NULL,
-    email           VARCHAR(100) UNIQUE,
-    job_title       VARCHAR(50),
-    department      VARCHAR(50),
+    first_name      VARCHAR(50) COLLATE NOCASE NOT NULL,
+    last_name       VARCHAR(50) COLLATE NOCASE NOT NULL,
+    email           VARCHAR(100) COLLATE NOCASE UNIQUE,
+    job_title       VARCHAR(50) COLLATE NOCASE,
+    department      VARCHAR(50) COLLATE NOCASE,
     hire_date       DATE,
     salary          DECIMAL(10,2),
     manager_id      INT,
@@ -43,13 +43,13 @@ CREATE TABLE employees (
 -- =====================================================================
 CREATE TABLE customers (
     customer_id     INT PRIMARY KEY,
-    first_name      VARCHAR(50) NOT NULL,
-    last_name       VARCHAR(50) NOT NULL,
-    email           VARCHAR(100) UNIQUE,
-    phone           VARCHAR(20),
-    city            VARCHAR(50),
-    state           VARCHAR(50),
-    country         VARCHAR(50),
+    first_name      VARCHAR(50) COLLATE NOCASE NOT NULL,
+    last_name       VARCHAR(50) COLLATE NOCASE NOT NULL,
+    email           VARCHAR(100) COLLATE NOCASE UNIQUE,
+    phone           VARCHAR(20) COLLATE NOCASE,
+    city            VARCHAR(50) COLLATE NOCASE,
+    state           VARCHAR(50) COLLATE NOCASE,
+    country         VARCHAR(50) COLLATE NOCASE,
     signup_date     DATE
 );
 
@@ -58,7 +58,7 @@ CREATE TABLE customers (
 -- =====================================================================
 CREATE TABLE products (
     product_id      INT PRIMARY KEY,
-    product_name    VARCHAR(100) NOT NULL,
+    product_name    VARCHAR(100) COLLATE NOCASE NOT NULL,
     category_id     INT,
     unit_price      DECIMAL(10,2) NOT NULL,
     stock_quantity  INT DEFAULT 0,
@@ -75,7 +75,7 @@ CREATE TABLE orders (
     employee_id     INT,
     order_date      DATE NOT NULL,
     ship_date       DATE,
-    status          VARCHAR(20) DEFAULT 'Pending',
+    status          VARCHAR(20) COLLATE NOCASE DEFAULT 'Pending',
     shipping_cost   DECIMAL(8,2) DEFAULT 0,
     FOREIGN KEY (customer_id) REFERENCES customers(customer_id),
     FOREIGN KEY (employee_id) REFERENCES employees(employee_id)
@@ -421,8 +421,8 @@ INSERT INTO order_items (order_item_id, order_id, product_id, quantity, unit_pri
 -- =====================================================================
 -- Raw sign-up import for Module 13 (Data Cleaning). Deliberately messy.
 DROP TABLE IF EXISTS web_signups;
-CREATE TABLE web_signups (signup_id INT PRIMARY KEY, full_name VARCHAR(60), email VARCHAR(60), phone VARCHAR(20), interest VARCHAR(60),
-  signup_date VARCHAR(10), source VARCHAR(60), first_order_value VARCHAR(20));
+CREATE TABLE web_signups (signup_id INT PRIMARY KEY, full_name VARCHAR(60) COLLATE NOCASE, email VARCHAR(60) COLLATE NOCASE, phone VARCHAR(20) COLLATE NOCASE, interest VARCHAR(60) COLLATE NOCASE,
+  signup_date VARCHAR(10) COLLATE NOCASE, source VARCHAR(60) COLLATE NOCASE, first_order_value VARCHAR(20) COLLATE NOCASE);
 INSERT INTO web_signups (signup_id, full_name, email, phone, interest, signup_date, source, first_order_value) VALUES (1, 'Ngozi Odhiambo', '', '667.230.6853', 'beauty & personal care', '2025.07.06', 'Referral', '365');
 INSERT INTO web_signups (signup_id, full_name, email, phone, interest, signup_date, source, first_order_value) VALUES (2, 'karim mansour', 'karim.mansour@mail.com', '696-652-5699', 'Sports & Outdoors', '2025.10.30', 'WEB', NULL);
 INSERT INTO web_signups (signup_id, full_name, email, phone, interest, signup_date, source, first_order_value) VALUES (3, '  Sipho Odhiambo', 'SIPHO.ODHIAMBO@MAIL.COM', '5594167699', 'home & kitchen', '2025/09/26', 'WEB', '145');

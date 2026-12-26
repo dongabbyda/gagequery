@@ -266,7 +266,7 @@ M2 = dict(
                     ['doctor_name', 'specialty'], "SELECT CONCAT('Dr ', first_name, ' ', last_name) AS doctor_name,\n       specialty\nFROM doctors\nORDER BY doctor_name;"))),
   dict(level='Hard', concepts=['Arithmetic', 'ROUND', 'CASE'], order=True,
        hint2='Calculate the new column with arithmetic, wrap it in ROUND(value, 2), and add a CASE label. Multiply by 100.0, not 100, when you need a percentage.',
-       explain='The calculation runs row by row, ROUND keeps it readable, and CASE adds a label on top. Using 100.0 keeps the maths in decimals instead of whole numbers.',
+       explain='The calculation runs row by row, ROUND keeps it readable, and CASE adds a label on top. Writing 100.0 keeps the decimals in every database: MySQL keeps them anyway, but PostgreSQL and SQL Server drop them when both sides are whole numbers.',
        v=dict(
         sales=('Finance is auditing heavily discounted order lines.', 'For order items with a discount of at least 0.10, return order item id, order id, line_total (quantity x unit price x (1 - discount), rounded to 2 decimals) and discount_level: \'Deep\' when the discount is 0.20 or more, otherwise \'Standard\'. Show the 15 largest line totals, largest first, then order item id.',
                ['order_item_id', 'order_id', 'line_total', 'discount_level'], "SELECT order_item_id, order_id,\n       ROUND(quantity * unit_price * (1 - discount), 2) AS line_total,\n       CASE WHEN discount >= 0.20 THEN 'Deep' ELSE 'Standard' END AS discount_level\nFROM order_items\nWHERE discount >= 0.10\nORDER BY line_total DESC, order_item_id\nLIMIT 15;"),
