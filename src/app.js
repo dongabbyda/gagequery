@@ -1568,7 +1568,7 @@ function viewProgress() {
   MODS.forEach(function (m) {
     var hardDone = m.exercises.some(function (e) { return e.level === 'Hard' && exState(e.id) === 'solved'; });
     tb.appendChild(h('tr', null, h('td', null, h('a', { href: '#' + m.id, text: m.number + '. ' + m.title })), h('td', { class: 'num', text: modDone(m) + ' / ' + m.exercises.length }),
-      h('td', { text: modComplete(m) ? (hardDone ? 'Complete with distinction' : 'Complete') : 'In progress' })));
+      h('td', { text: modComplete(m) ? (hardDone ? 'Complete with distinction' : 'Complete') : modStatus(m).label })));
   });
   tbl.appendChild(tb);
   p.appendChild(h('div', { class: 'grid-wrap' }, tbl));

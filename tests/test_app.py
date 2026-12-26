@@ -891,3 +891,15 @@ def test_share_image_is_served_as_an_image_not_the_app(base_url):
     from urllib.request import urlopen
     with urlopen(base_url + 'og-image.png') as r:
         assert r.headers['Content-Type'] == 'image/png' and r.read(8) == b'\x89PNG\r\n\x1a\n'
+
+
+def test_progress_table_shows_the_real_status_of_each_module(app_factory):
+    app = app_factory('progress')
+    app.page.wait_for_selector('table.grid.plain tbody tr')
+    status = app.page.eval_on_selector_all('table.grid.plain tbody tr', 'trs => trs.map(tr => tr.cells[2].textContent.trim())')
+    assert len(status) == 17 and status[0] == 'Up next' and set(status[1:]) == {'Not started'}, status
+    done = "'m00-e01': {state: 'solved', ds: 'sales', at: Date.now()}, 'm01-e01': {state: 'attempted', ds: 'sales', at: Date.now()}"
+    app = app_factory('progress', init_script=SEEDED % done)
+    app.page.wait_for_selector('table.grid.plain tbody tr')
+    status = app.page.eval_on_selector_all('table.grid.plain tbody tr', 'trs => trs.map(tr => tr.cells[2].textContent.trim())')
+    assert status[:3] == ['Up next', 'In progress', 'Not started'], status
