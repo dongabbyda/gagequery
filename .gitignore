@@ -7,4 +7,5 @@ __pycache__/
 .venv/
 test-results/
 *.png
+!public/og-image.png
 .DS_Store
