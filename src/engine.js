@@ -84,6 +84,10 @@
     if (cur.trim()) out.push(cur.trim());
     return out;
   }
+  /* Apply fn to the parts of a statement that are not inside quotes ('text', "text" or `name`). */
+  function outsideQuotes(sql, fn) {
+    return sql.split(/('(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`)/).map(function (part, i) { return i % 2 ? part : fn(part); }).join('');
+  }
   function rewrite(st) {
     var notes = [], t = st;
     if (/^\s*(ATTACH|DETACH)\b/i.test(t) || /writable_schema|max_page_count|hard_heap_limit|soft_heap_limit/i.test(t)) return { error: 'That command is switched off in GageQuery.' };
@@ -99,6 +103,8 @@
     if (cr) t = 'DROP VIEW IF EXISTS ' + cr[1] + ';\n' + t.replace(/^\s*CREATE\s+OR\s+REPLACE\s+VIEW/i, 'CREATE VIEW');
     t = t.replace(/\bAS\s+(?:SIGNED|UNSIGNED)(?:\s+INTEGER)?\b/gi, 'AS INTEGER');
     t = t.replace(/^\s*DROP\s+INDEX\s+(IF\s+EXISTS\s+)?(\w+)\s+ON\s+\w+/i, function (a, ie, name) { return 'DROP INDEX ' + (ie || '') + name; });
+    /* MySQL division always keeps decimals (7 / 2 = 3.5); SQLite drops them when both sides are whole numbers. */
+    t = outsideQuotes(t, function (s) { return s.replace(/\//g, '*1.0/'); });
     t = t.replace(/\bENGINE\s*=\s*\w+/gi, '').replace(/\bAUTO_INCREMENT\b/gi, '');
     return { sql: t, notes: notes };
   }

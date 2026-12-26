@@ -46,7 +46,7 @@ EXTRA_M07 = [
 
  E('Hard', ['SUM OVER', 'PARTITION BY', 'Percent of total'],
    'SUM(column) OVER (PARTITION BY group) gives each row its group total. Divide the row value by it, multiply by 100.0, and ROUND to 1 decimal.',
-   'The window SUM keeps every row and attaches the group total to each one, so a single query gives both the row and its share of the group. Using 100.0 avoids whole-number division.',
+   'The window SUM keeps every row and attaches the group total to each one, so a single query gives both the row and its share of the group. Writing 100.0 keeps the decimals in every database, including PostgreSQL and SQL Server.',
    sales=('HR wants to see each salary as a share of its department payroll.', 'For every employee, return department, employee_name (first and last name), salary and pct_of_department (salary as a percentage of the department\'s total salaries, 1 decimal). Sort by department, then pct (highest first), then name.', ['department', 'employee_name', 'salary', 'pct_of_department'],
           "SELECT department,\n       CONCAT(first_name, ' ', last_name) AS employee_name,\n       salary,\n       ROUND(salary * 100.0 / SUM(salary) OVER (PARTITION BY department), 1) AS pct_of_department\nFROM employees\nORDER BY department, pct_of_department DESC, employee_name;"),
    sport=('The board wants to know how concentrated value is in teams 1 and 2.', 'For players of teams 1 and 2, return team id, player_name (first and last name), market value and pct_of_team (value as a percentage of the team total, 1 decimal). Sort by team id, then value (highest first), then name.', ['team_id', 'player_name', 'market_value_usd', 'pct_of_team'],
