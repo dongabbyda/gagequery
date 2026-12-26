@@ -103,3 +103,14 @@ def test_postgresql_snippets_on_dialect_cards_really_run():
     result = json.loads(out.stdout.strip().splitlines()[-1])
     assert result['problems'] == [], result['problems']
     assert result['checked'] >= 6
+
+
+def test_model_answer_values_match_the_saved_results():
+    """Row counts are not enough: a model answer can return the right number of rows with wrong values.
+    If a change is meant to alter answers, copy build/results_digest.json to tests/expected_results.json
+    and say in the commit which exercises changed and why."""
+    got = json.load(open(need(os.path.join(BUILD, 'results_digest.json')), encoding='utf-8'))
+    want = json.load(open(os.path.join(ROOT, 'tests', 'expected_results.json'), encoding='utf-8'))
+    assert sorted(got) == sorted(want), 'exercises added or removed: update tests/expected_results.json'
+    changed = sorted(k for k in want if got[k] != want[k])
+    assert changed == [], 'model answers whose values changed: ' + ', '.join(changed)

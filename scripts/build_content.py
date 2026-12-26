@@ -6,7 +6,7 @@ Writes  build/content.json        (bundled into the app by scripts/assemble.py)
         build/verify_report.json  (read by tests/test_content.py)
 Exits with status 1 if any example or exercise fails verification.
 """
-import json, os, re, sqlite3, sys, datetime as dt
+import hashlib, json, os, re, sqlite3, sys, datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -202,6 +202,21 @@ def concepts_for(mod):
 
 # ---------------------------------------------------------------- assemble + verify
 problems = []
+digests = {}
+
+
+def _norm(x):
+    if isinstance(x, float):
+        return int(x) if x.is_integer() else float('%.9g' % x)
+    return x
+
+
+def digest(r, ordered):
+    """A short fingerprint of a model answer's values. Unordered answers are sorted first, so SQLite versions agree."""
+    rows = [json.dumps([_norm(x) for x in row], ensure_ascii=False) for row in (r[1] if r else [])]
+    if not ordered:
+        rows.sort()
+    return hashlib.sha1(chr(10).join(rows).encode('utf-8')).hexdigest()[:16]
 modules = []
 def check_text(rules, sql):
     bare = re.sub(r'--[^\n]*', '', sql)
@@ -273,6 +288,7 @@ for number, mod in enumerate(COURSE):
                     if [x.lower() for x in r[0]] != [x.lower() for x in v['cols']]:
                         problems.append('%s %s: columns %s != %s' % (e['id'], ds, r[0], v['cols']))
                 v['rows'] = n
+                digests['%s@%s' % (e['id'], ds)] = digest(r, ex['order'] and not v.get('verify'))
                 if ex['order'] and not v.get('verify'):
                     c2 = connect(ds); c2.execute('PRAGMA reverse_unordered_selects = ON')
                     if v.get('pre'): run(c2, v['pre'], quiet=True)
@@ -312,6 +328,8 @@ n_ex = sum(len(m['examples']) for m in modules); n_ez = sum(len(m['exercises']) 
 report = dict(modules=len(modules), examples=n_ex, exercises=n_ez, datasets=len(DS),
               queries_checked=(n_ex + n_ez) * len(DS), sqlite=sqlite3.sqlite_version, problems=problems)
 json.dump(report, open(os.path.join(OUT, 'verify_report.json'), 'w', encoding='utf-8'), indent=1)
+# Values of every model answer; tests/test_content.py compares them with tests/expected_results.json.
+json.dump(digests, open(os.path.join(OUT, 'results_digest.json'), 'w', encoding='utf-8'), indent=0, sort_keys=True)
 print('modules', len(modules), 'examples', n_ex, 'exercises', n_ez, 'queries checked', report['queries_checked'])
 print('problems', len(problems))
 for p in problems:
