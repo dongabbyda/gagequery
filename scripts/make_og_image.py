@@ -11,7 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 from assemble import font_css  # noqa: E402  the same bundled fonts as the site
 
-LOGO = open(os.path.join(ROOT, 'src', 'logo.svg'), encoding='utf-8').read().replace('width="26" height="26"', 'width="64" height="64"')
+LOGO = open(os.path.join(ROOT, 'src', 'logo.svg'), encoding='utf-8').read().replace('width="27" height="30"', 'width="64" height="72"')
 SECTORS = ['Sales', 'Sport', 'Fashion', 'Politics', 'Finance', 'Healthcare']
 
 HTML = '''<!doctype html><html><head><meta charset="utf-8"><style>%(fonts)s

@@ -63,7 +63,7 @@ def test_built_pages():
     assert '<html' not in frag and '<body' not in frag, 'artifact fragment must not carry its own document skeleton'
     assert 'QueryCraft' not in page, 'old product name leaked into the build'
     assert len(page.encode()) < 8 * 1024 * 1024
-    for f in ('favicon.svg', '_headers', 'robots.txt'):
+    for f in ('favicon.svg', 'favicon-32.png', 'apple-touch-icon.png', '_headers', 'robots.txt'):
         assert os.path.exists(os.path.join(ROOT, 'dist', f)), f
 
 

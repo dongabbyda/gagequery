@@ -40,6 +40,7 @@ node tests/check_dialects.mjs   # run the PostgreSQL snippets on the "In other d
 | `scripts/py.js` | Runs Python for the npm scripts: picks a working interpreter (`py`/`python` on Windows) in UTF-8 mode |
 | `scripts/serve.py` | Local static server that applies `public/_headers` |
 | `public/` | Copied into `dist/` as-is (`_headers` CSP, favicon, robots.txt, `og-image.png` for link previews: redraw it with `python scripts/make_og_image.py`; the share tags are in `share_meta()` in `assemble.py`) |
+| `gagequery-logo/` | Logo masters (light, dark, one-colour, icons). `src/logo.svg` (top bar) is the dark-background mark, cropped; the icons are copied to `public/` |
 | `tests/` | pytest: `test_content.py` (fast) and `test_app.py` (Playwright, marker `browser`) |
 | `docs/` | `ARCHITECTURE.md`, `CONTENT_GUIDE.md`, `ROADMAP.md` |
 
@@ -56,6 +57,7 @@ node tests/check_dialects.mjs   # run the PostgreSQL snippets on the "In other d
 4. **Shims exist twice and must match:** the MySQL-style functions (`CONCAT`, `DATE_FORMAT`, `YEAR`, `DATEDIFF`,
    `LPAD`, half-up `ROUND`, …) are registered in `src/engine.js` (browser) **and** `scripts/build_content.py`
    (verifier). Add or change a function in both, or the checker and the build will disagree.
+   Syntax changes live in `mysqlSyntax()` / `mysql_syntax()`; add a case to `tests/mysql_cases.py`, which runs in both.
    sql.js keeps one function per name, so variadic functions are registered with length -1.
 5. **Learners write MySQL.** The engine is SQLite, so keep exercises to syntax that means the same in MySQL 8.
    Anything SQLite cannot run (procedures, functions, triggers, isolation levels) is an example with `ref=True`
