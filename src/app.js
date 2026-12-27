@@ -101,7 +101,46 @@ function migrate(old) {
     S.v = 2;
   }
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+/* Two tabs share one saved copy. Before writing, take in whatever another tab saved since this one last looked:
+   an entry this tab has not touched follows the other tab (deletions too, so a reset is not undone); if both changed it, keep the better one. */
+var MAPS = ['progress', 'helped', 'hints', 'drafts', 'days', 'reviewed'], lastRaw = null;
+try { lastRaw = localStorage.getItem(KEY); } catch (e) {}
+function parseState(raw) { try { var d = JSON.parse(raw); return d && typeof d === 'object' ? cleanState(d) : null; } catch (e) { return null; } }
+function mergeSaved(raw) {
+  if (!raw || raw === lastRaw) return false;
+  var theirs = parseState(raw), base = lastRaw && parseState(lastRaw) || {}, rank = { attempted: 1, helped: 2, solved: 3 };
+  if (!theirs) return false;
+  function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  MAPS.forEach(function (name) {
+    var b = base[name] || {}, t = theirs[name], mine = S[name], out = {};
+    Object.keys(Object.assign({}, t, mine)).forEach(function (k) {
+      var x = hasOwn(mine, k) ? mine[k] : undefined, y = hasOwn(t, k) ? t[k] : undefined, z = hasOwn(b, k) ? b[k] : undefined, v = x;
+      if (same(x, z)) v = y;                                    // untouched here
+      else if (y !== undefined && x !== undefined && !same(y, z)) {   // changed in both tabs
+        if (name === 'progress') v = rank[y.state] > rank[x.state] ? y : x;
+        else if (name === 'days') v = x + y - (z || 0);
+        else if (name === 'hints' || name === 'reviewed') v = Math.max(x, y);
+      }
+      if (v !== undefined) out[k] = v;
+    });
+    S[name] = out;
+  });
+  lastRaw = raw;
+  return true;
+}
+function save() {
+  try {
+    mergeSaved(localStorage.getItem(KEY));
+    var raw = JSON.stringify(S);
+    localStorage.setItem(KEY, raw);
+    lastRaw = raw;
+  } catch (e) {}
+}
+function otherTabSaved(ev) {
+  if (ev.key !== KEY || !mergeSaved(ev.newValue)) return;
+  paintRail();
+  if (/^(home|learn|progress|practice)$/.test(currentRoute())) route(true);   // never redraw a page with an editor
+}
 /* Streaks follow the learner's real calendar; the datasets' fixed "today" (2025-12-31) is only for query answers. */
 function dayKey(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
 function markActive() { var d = dayKey(new Date()); S.days[d] = (S.days[d] || 0) + 1; save(); }
@@ -520,19 +559,28 @@ function getSchema(ds) {
 var CLAUSES = ['SELECT', 'FROM', 'LEFT JOIN', 'RIGHT JOIN', 'INNER JOIN', 'JOIN', 'WHERE', 'GROUP BY', 'HAVING', 'ORDER BY', 'LIMIT', 'UNION ALL', 'UNION'];
 var KW = 'select from where and or not in is null like between as on join inner left right full outer cross group by order having limit offset distinct union all case when then else end exists with recursive over partition rows asc desc insert into values update set delete create table view index drop alter add constraint check primary key foreign references default unique if count sum avg min max round concat coalesce'.split(' ');
 function formatSql(sql) {
-  var parts = [], re = /('(?:[^']|'')*'|--[^\n]*|\s+|[A-Za-z_][A-Za-z_0-9]*|[^\sA-Za-z_'])/g, m;
-  while ((m = re.exec(sql))) parts.push(m[1]);
-  var out = '', i, tok;
-  for (i = 0; i < parts.length; i++) {
-    tok = parts[i];
-    if (/^\s+$/.test(tok)) { out += ' '; continue; }
-    if (/^[A-Za-z_]/.test(tok) && KW.indexOf(tok.toLowerCase()) >= 0) tok = tok.toUpperCase();
-    out += tok;
+  /* Quoted text and comments are set aside first and put back untouched, so Format never changes what a query means. */
+  var keep = [], out = '', between = 0, lastComment = false, code = false, prev = '\n', m, tok;
+  var re = /(--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\s+|[A-Za-z_]\w*|[\s\S])/g;
+  function hold(t) { keep.push(t); return '\u0001' + (keep.length - 1) + '\u0002'; }
+  while ((m = re.exec(String(sql).replace(/[\u0001\u0002]/g, '')))) {
+    tok = m[1];
+    if (/^\s+$/.test(tok)) { out += ' '; prev = tok; continue; }
+    if (/^(--|#)/.test(tok)) { out = out.replace(/ +$/, '') + (/\n/.test(prev) ? '\n' : ' ') + hold(tok.replace(/\s+$/, '')) + '\n'; lastComment = true; prev = '\n'; continue; }
+    if (/^\/\*[\s\S]/.test(tok)) { out += hold(tok); prev = tok; continue; }
+    if (/^['"`]./.test(tok)) tok = hold(tok);
+    else if (/^[A-Za-z_]/.test(tok)) {
+      if (KW.indexOf(tok.toLowerCase()) >= 0) tok = tok.toUpperCase();
+      if (/^BETWEEN$/i.test(tok)) between++;
+      else if (between && /^AND$/i.test(tok)) { between--; tok = hold('AND'); }   // the AND of BETWEEN stays on its line
+    }
+    out += tok; prev = tok; code = true; lastComment = false;
   }
-  out = out.replace(/ +/g, ' ').replace(/ ?, ?/g, ', ').trim();
+  out = out.replace(/ +/g, ' ').replace(/ ?, ?/g, ', ').replace(/ *\n */g, '\n');
   out = out.replace(/\s+(FROM|WHERE|GROUP BY|HAVING|ORDER BY|LIMIT|(?:LEFT |RIGHT |INNER |FULL )?(?:OUTER )?JOIN|UNION(?: ALL)?)\b/g, '\n$1');
-  out = out.replace(/\s+(AND|OR)\s+/g, '\n  $1 ').replace(/;\s*/g, ';\n');
-  return out.trim() + (/;$/.test(out.trim()) ? '' : ';');
+  out = out.replace(/\s+(AND|OR)\s+/g, '\n  $1 ').replace(/;\s*/g, ';\n').replace(/\n+/g, '\n').trim();
+  if (code && !/;(\s*\u0001\d+\u0002)*$/.test(out)) out += lastComment ? '\n;' : ';';
+  return out.replace(/\u0001(\d+)\u0002/g, function (a, n) { return keep[+n]; });
 }
 function tablesIn(sql) { var t = [], re = /\b(?:FROM|JOIN)\s+([A-Za-z_]\w*)/gi, m; while ((m = re.exec(sql))) if (t.indexOf(m[1]) < 0) t.push(m[1]); return t; }
 function skeleton(sql) {
@@ -574,9 +622,10 @@ function hint1(ex, ds) { var t = tablesIn(ex.v[ds].sql); return 'Look at ' + (t.
 
 /* ================================================================ friendly errors */
 function lev(a, b) { a = a.toLowerCase(); b = b.toLowerCase(); var d = []; for (var i = 0; i <= a.length; i++) { d[i] = [i]; } for (var j = 1; j <= b.length; j++) d[0][j] = j; for (i = 1; i <= a.length; i++) for (j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; }
-function friendly(msg, tables) {
+function friendly(msg, tables, sql) {
   var m, cols = [], names = (tables || []).map(function (t) { return t.name; });
   (tables || []).forEach(function (t) { t.cols.forEach(function (c) { cols.push({ col: c.name, table: t.name }); }); });
+  if (/\bGageQuery\b/.test(msg)) return esc(msg);          // already written for the learner by the engine
   if (msg === 'TIMEOUT') return 'This query was still running after 3 seconds, so it was stopped. Check that every JOIN has an ON clause and that a recursive query has a stopping condition.';
   if ((m = /no such column: ([\w.]+)/.exec(msg))) {
     var name = m[1].split('.').pop(), best = null, bd = 99;
@@ -585,6 +634,7 @@ function friendly(msg, tables) {
     return 'There is no column called <code>' + esc(m[1]) + '</code>.' + (best && bd <= 3 ? ' Did you mean <code>' + esc(best.col) + '</code>? It is in: ' + esc(where.join(', ')) + '.' : ' Open the Schema panel to see the column names.') + (m[1].indexOf('.') > 0 ? ' Also check that the alias before the dot is defined in FROM or JOIN.' : '');
   }
   if ((m = /no such table: (\w+)/.exec(msg))) {
+    if (hasOwn(DSETS[curDs()].rowCounts, m[1].toLowerCase())) return 'The table <code>' + esc(m[1]) + '</code> has been dropped or renamed. Use Reset data to bring the original tables back.';
     var bt = null, btd = 99; names.forEach(function (n) { var d = lev(m[1], n); if (d < btd) { btd = d; bt = n; } });
     return 'There is no table called <code>' + esc(m[1]) + '</code> in this dataset.' + (bt && btd <= 3 ? ' Did you mean <code>' + esc(bt) + '</code>?' : ' The tables are: ' + esc(names.join(', ')) + '.');
   }
@@ -593,6 +643,7 @@ function friendly(msg, tables) {
   if (/HAVING clause on a non-aggregate|GROUP BY clause is required/i.test(msg)) return 'HAVING filters groups, so it needs a GROUP BY before it. Add GROUP BY, or use WHERE for a plain row filter.';
   if ((m = /near "([^"]*)": syntax error/.exec(msg))) {
     var t = m[1];
+    if (/^FROM$/i.test(t) && /\bSELECT\s+FROM\b/i.test(String(sql || '').replace(/--[^\n]*/g, ''))) return 'Type what you want to see after SELECT: column names, or <code>*</code> for every column.';
     if (/^(FROM|WHERE|GROUP|ORDER|LIMIT|HAVING)$/i.test(t)) return 'Something is wrong just before <code>' + esc(t) + '</code>. The usual cause is a comma after the last column in SELECT, or a missing value at the end of a condition.';
     if (t === ',') return 'There is an extra or misplaced comma. Commas go between columns, never before FROM or after the last item.';
     return 'SQL could not read the query near <code>' + esc(t) + '</code>. Check spelling, commas between columns, and that every quote and bracket is closed.';
@@ -696,7 +747,7 @@ function makeEditor(value, opts) {
   var host = h('div', { class: 'ed' });
   var cm = CodeMirror(host, {
     value: value, mode: 'text/x-mysql', theme: 'qc', lineNumbers: true, matchBrackets: true, indentUnit: 4, tabSize: 4,
-    viewportMargin: Infinity, lineWrapping: false, readOnly: !!opts.readOnly, screenReaderLabel: opts.label || 'SQL editor',
+    viewportMargin: Infinity, lineWrapping: window.matchMedia('(max-width:700px)').matches, readOnly: !!opts.readOnly, screenReaderLabel: opts.label || 'SQL editor',
     extraKeys: {
       'Ctrl-Enter': function () { opts.onRun && opts.onRun(); }, 'Cmd-Enter': function () { opts.onRun && opts.onRun(); },
       'Shift-Ctrl-Enter': function () { opts.onCheck && opts.onCheck(); }, 'Shift-Cmd-Enter': function () { opts.onCheck && opts.onCheck(); },
@@ -714,13 +765,57 @@ function makeEditor(value, opts) {
 function updateHintTables(ds) { getSchema(ds).then(function (t) { for (var k in CM_HINT_TABLES) delete CM_HINT_TABLES[k]; t.forEach(function (x) { CM_HINT_TABLES[x.name] = x.cols.map(function (c) { return c.name; }); }); }).catch(function () {}); }
 
 /* ================================================================ results */
-function renderResult(into, res, extra) {
+function runSql(into, ds, sql, pre) {
+  into.innerHTML = '<p class="muted">Running\u2026</p>';
+  return Engine.req(ds, { cmd: 'run', sql: sql, pre: pre }).then(function (r) {
+    if (/\b(CREATE|ALTER|DROP)\b/i.test(sql + ' ' + (pre || ''))) delete schemaCache[ds];
+    if (r.timeout) r.error = 'TIMEOUT';
+    return renderResult(into, r, sql);
+  });
+}
+/* MySQL 8 refuses a plain column that is neither grouped nor inside COUNT, SUM and so on; SQLite shows a value from any row.
+   Returns the first such column, or null. Speaks up only when sure: views, CTEs, subqueries in FROM and UNION are skipped, and
+   columns fixed by a grouped key (or by a join or an = in WHERE) are fine, as they are in MySQL. */
+function ungroupedColumn(sql, tables) {
+  var t = sql.replace(/--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\//g, ' ').replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"/g, '0').replace(/`/g, ''), was;
+  t = t.replace(/[\s;]+$/, '').split(';').pop();
+  do { was = t; t = t.replace(/\([^()]*\)/g, '\u0001'); } while (t !== was);
+  t = t.toLowerCase().replace(/\s+/g, ' ').trim();
+  var m = /^select (?:distinct )?(.*?) from (.*?)(?: where (.*?))?(?: group by (.*?))?(?: having .*?)?(?: order by .*?)?(?: limit .*)?$/.exec(t);
+  if (!m || /\b(union|intersect|except|over|window)\b/.test(t)) return null;
+  var from = m[2], names = [], known = {}, fixed = {}, items = m[1].split(',').map(function (x) { return x.trim(); });
+  from.replace(/(?:^|,|\bjoin) *(\w+|\u0001)/g, function (a, n) { names.push(n); });
+  var used = names.map(function (n) { return tables.filter(function (x) { return x.name.toLowerCase() === n; })[0]; });
+  if (!used.length || used.some(function (x) { return !x; })) return null;
+  used.forEach(function (x) { x.cols.forEach(function (c) { known[c.name.toLowerCase()] = true; }); });
+  function bare(x) { var b = /^(?:\w+\.)?([a-z_]\w*)(?: (?:as )?\w+)?$/.exec(x); return b && known[b[1]] ? b[1] : null; }
+  if (m[4] === undefined && !items.some(function (x) { return /\b(count|sum|avg|min|max|group_concat) ?\u0001/.test(x); })) return null;
+  (m[4] || '').split(',').forEach(function (g) {
+    g = g.trim();
+    var it = /^\d+$/.test(g) ? items[g - 1] : bare(g) ? g : items.filter(function (x) { return x.split(' ').pop() === g; })[0];
+    if (it && bare(it)) fixed[bare(it)] = true;
+  });
+  (m[3] || '').replace(/(?:\w+\.)?(\w+) ?=/g, function (a, c) { fixed[c] = true; });
+  var pairs = [], n = -1;
+  (from + ' ' + (m[3] || '')).replace(/(?:\w+\.)?(\w+) ?= ?(?:\w+\.)?(\w+)/g, function (a, x, y) { pairs.push([x, y]); });
+  if (/\u0001/.test(from)) used.forEach(function (x) { x.cols.forEach(function (c) { if (c.pk) pairs.push([c.name.toLowerCase(), c.name.toLowerCase()]); }); });
+  while (n !== Object.keys(fixed).length) {
+    n = Object.keys(fixed).length;
+    pairs.forEach(function (p) { if (fixed[p[0]] || fixed[p[1]]) fixed[p[0]] = fixed[p[1]] = true; });
+    used.forEach(function (x) {
+      var pk = x.cols.filter(function (c) { return c.pk; });
+      if (pk.length && pk.every(function (c) { return fixed[c.name.toLowerCase()]; })) x.cols.forEach(function (c) { fixed[c.name.toLowerCase()] = true; });
+    });
+  }
+  return items.map(bare).filter(function (c) { return c && !fixed[c]; })[0] || null;
+}
+function renderResult(into, res, sql) {
   into.innerHTML = '';
   if (res.error) {
     return getSchema(curDs()).catch(function () { return []; }).then(function (tables) {
       var box = h('div', { class: 'err', role: 'alert' });
-      box.appendChild(h('p', { class: 'err-main', html: friendly(res.error, tables) }));
-      if (res.error !== 'TIMEOUT') box.appendChild(h('p', { class: 'err-raw', text: 'Engine message' + (res.count > 1 ? ' (statement ' + res.stmt + ' of ' + res.count + ')' : '') + ': ' + res.error }));
+      box.appendChild(h('p', { class: 'err-main', html: friendly(res.error, tables, res.failed) }));
+      if (res.error !== 'TIMEOUT' && !/\bGageQuery\b/.test(res.error)) box.appendChild(h('p', { class: 'err-raw', text: 'Engine message' + (res.count > 1 ? ' (statement ' + res.stmt + ' of ' + res.count + ')' : '') + ': ' + res.error }));
       into.appendChild(box);
     });
   }
@@ -733,6 +828,10 @@ function renderResult(into, res, extra) {
     var csv = h('button', { class: 'btn ghost sm', type: 'button', text: 'Copy as CSV', onclick: function () { copyText(toCsv(res), csv); } });
     meta.appendChild(csv);
     into.appendChild(meta);
+    if (sql) getSchema(curDs()).then(function (tables) {
+      var c = ungroupedColumn(sql, tables);
+      if (c) meta.appendChild(h('span', { class: 'note-inline', html: 'A MySQL server would refuse this query: <code>' + esc(c) + '</code> is not in GROUP BY or inside COUNT, SUM or similar, so its value comes from any one row.' }));
+    }, function () {});
     into.appendChild(table(res.cols, res.rows));
   } else {
     meta.appendChild(h('span', { class: 'pill', text: 'Done' }));
@@ -989,7 +1088,7 @@ function viewHome() {
     h('p', { class: 'lede', text: 'Pick a sector, then read a short concept, run real examples and solve exercises against a real database in your browser. Every answer is checked by running it.' })));
   p.appendChild(h('div', { class: 'cta-row' },
     h('a', { class: 'btn primary lg', href: '#' + MODS[0].id, text: 'Start the course' }),
-    h('a', { class: 'btn lg', href: '#playground', text: 'Try the playground' })));
+    h('a', { class: 'btn lg', href: '#playground', text: 'Try the playground' }), h('a', { class: 'hero-help', href: '#about', text: 'How it works' })));
   p.appendChild(h('ol', { class: 'steps', 'aria-label': 'How GageQuery works' },
     h('li', null, h('b', { text: 'Read a short concept' }), h('span', { text: 'Plain-English explanations of what each part of SQL does and when analysts use it.' })),
     h('li', null, h('b', { text: 'Run real examples' }), h('span', { text: 'Edit and run every query against a real database. Nothing you do can break it.' })),
@@ -1115,7 +1214,7 @@ function runCell(item, ds, opts) {
     return cell;
   }
   var ed = makeEditor(item.sql, { onRun: run, label: 'Example SQL editor' });
-  function run() { out.innerHTML = '<p class="muted">Running\u2026</p>'; Engine.req(ds, { cmd: 'run', sql: ed.get(), pre: item.pre }).then(function (r) { if (r.timeout) r.error = 'TIMEOUT'; renderResult(out, r); }); }
+  function run() { runSql(out, ds, ed.get(), item.pre); }
   cell.appendChild(ed.el);
   cell.appendChild(h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: run, text: 'Run' }), h('button', { class: 'btn ghost', type: 'button', onclick: function () { ed.set(item.sql); out.innerHTML = ''; }, text: 'Reset code' }), h('span', { class: 'kbd', text: MOD_KEY + ' + Enter runs' })));
   cell.appendChild(out);
@@ -1126,6 +1225,13 @@ function runCell(item, ds, opts) {
 
 /* ---------------------------------------------------------------- exercise workspace */
 function emptyResult() { return h('p', { class: 'res-empty', text: 'Your result appears here. Run to preview it; when it looks right, press Check answer.' }); }
+/* Is there an ORDER BY on the final query itself, not inside OVER (...) or a subquery? */
+function sortsResult(sql) {
+  var t = sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\//g, ' ').replace(/[\s;]+$/, ''), was;
+  do { was = t; t = t.replace(/\([^()]*\)/g, ' '); } while (t !== was);
+  return /\bORDER\s+BY\b/i.test(t.split(';').pop());
+}
+function nRows(n) { return n + (n === 1 ? ' row' : ' rows'); }
 function viewExercise(ex) {
   var m = ex.mod, ds = curDs(), v = ex.v[ds];
   var p = page('wide');
@@ -1134,7 +1240,7 @@ function viewExercise(ex) {
   var ws = h('div', { class: 'workspace' });
   /* task panel */
   var task = h('section', { class: 'task', 'aria-label': 'Task' });
-  task.appendChild(h('div', { class: 'ex-top' }, h('b', { text: modLbl + ' \u00b7 ' + exWord + ex.n }), badge(ex.level), h('span', { class: 'xp-tag', text: XP[ex.level] + ' XP' }), h('span', { class: 'sp' }), stateChip(ex.id)));
+  task.appendChild(h('div', { class: 'ex-top' }, h('h1', { text: modLbl + ' \u00b7 ' + exWord + ex.n }), badge(ex.level), h('span', { class: 'xp-tag', text: XP[ex.level] + ' XP' }), h('span', { class: 'sp' }), stateChip(ex.id)));
   task.appendChild(h('p', { class: 'story', text: v.story }));
   task.appendChild(h('p', { class: 'task-text', html: md(v.task) }));
   var ret = h('div', { class: 'returns' });
@@ -1200,12 +1306,13 @@ function viewExercise(ex) {
   var hintLevel = (S.hints[ex.id + '@' + ds] || 0);
   var hintBtn = h('button', { class: 'btn', type: 'button', onclick: nextHint });
   function paintHintBtn() { hintBtn.textContent = hintLevel >= 3 ? 'All hints shown' : 'Hint ' + (hintLevel + 1) + '/3'; hintBtn.disabled = hintLevel >= 3; }
-  function hintText(n) { return n === 1 ? hint1(ex, ds) : n === 2 ? ex.hint2 : null; }
+  /* where to look, then the outline with blanks, then the technique in words */
+  function hintText(n) { return n === 1 ? hint1(ex, ds) : ex.hint2; }
   function paintHints() {
     hintsBox.innerHTML = '';
     for (var i = 1; i <= hintLevel; i++) {
       var b = h('div', { class: 'hint' }, h('span', { class: 'lbl', text: 'Hint ' + i }));
-      if (i < 3) b.appendChild(h('p', { html: md(hintText(i)) }));
+      if (i !== 2) b.appendChild(h('p', { html: md(hintText(i)) }));
       else b.appendChild(h('pre', { class: 'skeleton', text: skeleton(v.sql) }));
       hintsBox.appendChild(b);
     }
@@ -1229,12 +1336,20 @@ function viewExercise(ex) {
     paintState();
   }
   function paintState() { var c = task.querySelector('.state'); if (c) c.replaceWith(stateChip(ex.id)); }
+  function emptyEditor(sql) {
+    if (sql.replace(/--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\//g, '').replace(/[\s;]+/g, '')) return false;
+    fb.innerHTML = ''; out.innerHTML = ''; out.appendChild(h('p', { class: 'res-empty', text: 'The editor is empty. Write your query first, then run or check it.' }));
+    return true;
+  }
   function run() {
-    out.innerHTML = '<p class="muted">Running\u2026</p>';
+    ed.cm.closeHint();
+    if (emptyEditor(ed.get())) return;
     markActive();
-    Engine.req(ds, { cmd: 'run', sql: ed.get(), pre: v.pre }).then(function (r) { if (r.timeout) r.error = 'TIMEOUT'; renderResult(out, r); });
+    runSql(out, ds, ed.get(), v.pre);
   }
   function check() {
+    ed.cm.closeHint();
+    if (emptyEditor(ed.all())) return;
     fb.innerHTML = '<p class="muted">Checking on fresh copies of the data\u2026</p>';
     var learner = ed.all();
     var bare = learner.replace(/--[^\n]*/g, '');
@@ -1247,7 +1362,7 @@ function viewExercise(ex) {
       var wasDone = isDone(ex.id), xpBefore = xp(), modWasComplete = modComplete(m);
       if (exState(ex.id) === 'new') setState(ex.id, 'attempted');
       if (r.mine.error) { fb.innerHTML = ''; renderResult(out, r.mine); paintState(); return; }
-      renderResult(out, r.mine);
+      renderResult(out, r.mine, v.verify ? null : learner);
       var cmp = compare(r.mine, r.expected, ex.orderMatters);
       if (cmp.ok && rule) cmp = { ok: false, kind: 'rule', msg: rule };
       fb.innerHTML = '';
@@ -1258,12 +1373,14 @@ function viewExercise(ex) {
         var gained = xp() - xpBefore;
         var box = h('div', { class: 'fb ok', role: 'status' }, h('p', { class: 'fb-title', text: (v.verify ? 'Correct. The data after your SQL matches the model answer.' : 'Correct. Your ' + r.mine.total + (r.mine.total === 1 ? ' row matches' : ' rows match') + ' the answer exactly.') + (gained ? ' +' + gained + ' XP' : wasDone ? ' Reviewed.' : '') }));
         if (cmp.namesDiffer && !v.verify) box.appendChild(h('p', { text: 'Your column names differ from the suggested ones (' + v.cols.join(', ') + '). The values are right; matching names makes reports easier to share.' }));
+        if (ex.orderMatters && !v.verify && r.mine.total > 1 && !sortsResult(learner)) box.appendChild(h('p', { class: 'tip', html: 'Your rows came out in the right order this time, but only <code>ORDER BY</code> guarantees it.' }));
         box.appendChild(h('p', { html: md(ex.explain) }));
         if (st === 'helped') box.appendChild(h('p', { class: 'muted sm', text: 'Marked as solved with help because the solution was shown. It earns half the XP.' }));
         if (!modWasComplete && modComplete(m)) {
           box.appendChild(h('p', { class: 'done-line', text: '\u2713 That completes ' + modName(m) + ': ' + m.title + '.' }));
           if (wantsRating(m)) box.appendChild(ratingCard(m));
         }
+        var note = backupReminder(); if (note) box.appendChild(note);
         var nx = next || (nextMod && nextMod.exercises[0]);
         if (nx) box.appendChild(h('div', { class: 'actions' }, h('a', { class: 'btn primary', href: '#' + (next ? next.id : nextMod.id), text: next ?'Next: ' + exName(next).toLowerCase() + ' \u2192' : 'Next: ' + modName(nextMod) + ' \u2192' })));
         else box.appendChild(h('div', { class: 'actions' }, h('a', { class: 'btn primary', href: '#progress', text: 'See your progress' })));
@@ -1271,10 +1388,10 @@ function viewExercise(ex) {
       } else {
         var bx = h('div', { class: 'fb no', role: 'status' });
         var title = { 'no-rows': cmp.msg, columns: cmp.msg, order: cmp.msg, rule: 'The result is right, but the task has a rule: ' + cmp.msg,
-          missing: 'Close. You have ' + r.mine.total + ' rows; the answer has ' + r.expected.total + '. Some rows are missing.',
-          extra: 'You have ' + r.mine.total + ' rows; the answer has ' + r.expected.total + '. Some rows should not be there.',
-          duplicates: 'You have ' + r.mine.total + ' rows; the answer has ' + r.expected.total + '. Some rows appear more than once.',
-          values: r.mine.total !== r.expected.total ? 'You have ' + r.mine.total + ' rows; the answer has ' + r.expected.total + ', and some values differ.' : 'Same number of rows as the answer, but some values differ.' }[cmp.kind];
+          missing: 'Close. You have ' + nRows(r.mine.total) + '; the answer has ' + r.expected.total + '. Some rows are missing.',
+          extra: 'You have ' + nRows(r.mine.total) + '; the answer has ' + r.expected.total + '. Some rows should not be there.',
+          duplicates: 'You have ' + nRows(r.mine.total) + '; the answer has ' + r.expected.total + '. Some rows appear more than once.',
+          values: r.mine.total !== r.expected.total ? 'You have ' + nRows(r.mine.total) + '; the answer has ' + r.expected.total + ', and some values differ.' : 'Same number of rows as the answer, but some values differ.' }[cmp.kind];
         if (v.verify && cmp.kind !== 'rule' && cmp.kind !== 'columns' && cmp.kind !== 'no-rows') title = v.verifyMsg || 'After your SQL ran, the check query did not give the expected result.';
         bx.appendChild(h('p', { class: 'fb-title', text: title }));
         if (!v.verify && r.mine.rows && cmp.kind !== 'rule') bx.appendChild(renderChecklist(checklist(r.mine, r.expected, cmp)));
@@ -1305,6 +1422,8 @@ function viewExercise(ex) {
     });
   }
   var resetMenu = h('div', { class: 'menu', hidden: true }, h('button', { class: 'btn sm', type: 'button', text: 'Reset code', onclick: function () { resetMenu.hidden = true; resetCode(); } }), h('button', { class: 'btn sm', type: 'button', text: 'Reset data', onclick: function () { resetMenu.hidden = true; resetData(); } }));
+  p.addEventListener('click', function (e) { if (!resetMenu.hidden && !resetMenu.parentNode.contains(e.target)) resetMenu.hidden = true; });
+  resetMenu.addEventListener('keydown', function (e) { if (e.key === 'Escape') { resetMenu.hidden = true; resetBtn.focus(); } });
   var resetBtn = h('button', { class: 'btn ghost sm', type: 'button', text: 'Reset', 'aria-haspopup': 'true', onclick: function () { resetMenu.hidden = !resetMenu.hidden; } });
   var schemaBtn = h('button', { class: 'btn ghost sm', type: 'button', text: 'Schema', 'aria-expanded': 'false', onclick: function () { toggleSchema(schemaBox, schemaBtn, ds, function (txt) { ed.cm.replaceSelection(txt); ed.focus(); }); } });
   /* three groups: do (run, check), get help (hint, solution), tools (format, schema, reset) */
@@ -1358,7 +1477,7 @@ function viewPlayground() {
   var out = h('div', { class: 'res', 'aria-live': 'polite' });
   var start = S.drafts['playground@' + ds] || ('-- ' + DSETS[ds].name + ': try anything\nSELECT *\nFROM ' + Object.keys(DSETS[ds].rowCounts)[0] + '\nLIMIT 10;');
   var ed = makeEditor(start, { onRun: run, label: 'Playground SQL editor', onChange: function (v) { S.drafts['playground@' + ds] = v; save(); } });
-  function run() { out.innerHTML = '<p class="muted">Running\u2026</p>'; Engine.req(ds, { cmd: 'run', sql: ed.get() }).then(function (r) { if (r.timeout) r.error = 'TIMEOUT'; renderResult(out, r); }); }
+  function run() { runSql(out, ds, ed.get()); }
   var chips = h('div', { class: 'chips' });
   Object.keys(DSETS[ds].rowCounts).forEach(function (t) { chips.appendChild(h('button', { class: 'chip', type: 'button', text: t, onclick: function () { ed.set('SELECT *\nFROM ' + t + '\nLIMIT 10;'); run(); } })); });
   var schemaBox = h('div', { class: 'schema-drawer', hidden: true });
@@ -1633,12 +1752,24 @@ function dataSection(p) {
   var area = h('textarea', { class: 'export', rows: '3', 'aria-label': 'Progress as text, for copying or pasting', placeholder: 'Or paste copied progress text here', spellcheck: 'false' });
   var exportBtn = h('button', { class: 'btn ghost', type: 'button', text: 'Copy as text', onclick: function () { copyText(progressText(), exportBtn); } });
   var importBtn = h('button', { class: 'btn ghost', type: 'button', text: 'Import pasted text', onclick: function () { importProgress(area.value); } });
-  var armed = false, clearBtn = h('button', { class: 'btn ghost', type: 'button', text: 'Reset all progress', onclick: function () { if (!armed) { armed = true; clearBtn.textContent = 'Click again to erase everything'; return; } S.progress = {}; S.helped = {}; S.hints = {}; S.drafts = {}; S.days = {}; S.reviewed = {}; save(); toast('Progress erased.'); route(true); } });
+  var armed = false, clearBtn = h('button', { class: 'btn ghost', type: 'button', text: 'Reset all progress', onclick: function () { if (!armed) { armed = true; clearBtn.textContent = 'Click again to erase everything'; return; } var before = {}; MAPS.forEach(function (n) { before[n] = S[n]; S[n] = {}; }); save(); paintRail();
+    toast('Progress erased.', { label: 'Undo', fn: function () { MAPS.forEach(function (n) { S[n] = before[n]; }); save(); paintRail(); toast('Your progress is back.'); route(true); } });
+    route(true); } });
   p.appendChild(h('div', { class: 'actions' }, downloadBtn, uploadBtn, fileInput));
   p.appendChild(h('details', { class: 'all-concepts' }, h('summary', { text: 'Copy and paste instead' }), area, h('div', { class: 'actions' }, exportBtn, importBtn)));
   p.appendChild(h('div', { class: 'actions' }, clearBtn));
 }
 
+/* After ten solved exercises, say once that progress lives only in this browser and offer the backup file. */
+var BACKUP_MARK = 'gagequery-backup-reminder';
+function backupDone(set) { try { if (set) localStorage.setItem(BACKUP_MARK, '1'); return !!localStorage.getItem(BACKUP_MARK); } catch (e) { return true; } }
+function backupReminder() {
+  var n = ALL_EX.filter(function (e) { return isDone(e.id); }).length;
+  if (n < 10 || backupDone()) return null;
+  backupDone(true);
+  return h('div', { class: 'backup-note' }, h('p', { text: 'You have solved ' + n + ' exercises. Your progress is saved only in this browser, so keep a backup file: you can import it later in Settings, here or on another device.' }),
+    h('button', { class: 'btn sm', type: 'button', text: 'Download progress file', onclick: downloadProgress }));
+}
 /* Progress backup: the same text can be downloaded as a file, copied, or imported back from either. */
 function progressText() { return JSON.stringify({ app: 'gagequery', v: S.v, progress: S.progress, helped: S.helped, hints: S.hints, days: S.days, reviewed: S.reviewed }); }
 function downloadProgress() {
@@ -1646,6 +1777,7 @@ function downloadProgress() {
   var a = h('a', { href: url, download: 'gagequery-progress-' + dayKey(new Date()) + '.json' });
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  backupDone(true);
   toast('Progress file downloaded. Keep it somewhere safe.');
 }
 function importProgress(text) {
@@ -1667,16 +1799,17 @@ function viewAbout() {
   p.appendChild(h('div', { class: 'eyebrow', text: 'How it works' }));
   p.appendChild(h('h1', { text: 'Real SQL, checked by result' }));
   [['Every query runs for real', 'GageQuery holds a private copy of each dataset and runs your SQL in your browser, inside a background worker. Nothing is sent anywhere and nothing needs installing.'],
-   ['MySQL syntax on a browser engine', 'The course teaches MySQL syntax. The engine underneath is SQLite with a compatibility layer that adds CONCAT, CONCAT_WS, DATE_FORMAT, YEAR, MONTH, DAY, QUARTER, DAYNAME, MONTHNAME, DATEDIFF, LEFT, RIGHT, LOCATE, LPAD and MySQL-style ROUND, and accepts START TRANSACTION, CAST(... AS SIGNED), EXPLAIN, SHOW TABLES and DESCRIBE.'],
+   ['MySQL syntax on a browser engine', 'The course teaches MySQL syntax. The engine underneath is SQLite with a compatibility layer for MySQL. Dates: CURDATE, NOW, DATE_ADD, DATE_SUB, INTERVAL, DATEDIFF, TIMESTAMPDIFF, DATE_FORMAT, STR_TO_DATE, EXTRACT, LAST_DAY, YEAR, QUARTER, MONTH, WEEK, DAY, DAYNAME, MONTHNAME, DAYOFWEEK. Text: CONCAT, CONCAT_WS, GROUP_CONCAT with SEPARATOR, SUBSTRING_INDEX, LEFT, RIGHT, LPAD, RPAD, LOCATE, CHAR_LENGTH, REGEXP. Numbers: MySQL-style ROUND, TRUNCATE, FORMAT, MOD, DIV, GREATEST, LEAST. Statements: START TRANSACTION, INSERT IGNORE, ON DUPLICATE KEY UPDATE, AUTO_INCREMENT, CAST(... AS SIGNED), EXPLAIN, SHOW TABLES, SHOW INDEX, SHOW CREATE TABLE and DESCRIBE.'],
+   ['Today is always 31 December 2025', 'CURDATE(), CURRENT_DATE and NOW() return 2025-12-31, the last day in the datasets, so that answers stay the same whenever you study.'],
    ['How answers are checked', 'Check answer runs your query and the model answer on two fresh copies of the data, then compares the rows. Any correct query passes, however you write it. Column names do not have to match; values and, where the task asks, order do. Numbers match to within 0.005.'],
-   ['Hints and solutions', 'Each exercise has three hints that go from where to look, to the concept, to a skeleton with blanks. Showing the solution marks the exercise as solved with help, which earns half the points.'],
+   ['Hints and solutions', 'Each exercise has three hints: where to look, then an outline of the query with blanks, then how to fill it in. Showing the solution marks the exercise as solved with help, which earns half the points.'],
    ['Expected output', 'Show expected output runs the model answer on a fresh copy of the data and shows what a correct answer returns. Use it when you are unsure of the shape of the answer. It costs no XP.'],
    ['Feedback that names the mistake', 'When an answer is wrong, the checker lists what already matches (columns, row count, each column’s values, order) and points at the most likely cause, such as a missing GROUP BY, a JOIN without ON, or an INNER JOIN that should be a LEFT JOIN.'],
    ['XP, levels, streaks and badges', 'Easy exercises earn 50 XP, Medium 100 and Hard 200, or half if you used the solution. Days you run or check a query count towards your streak. Everything is worked out from the progress saved in this browser.'],
    ['Practice arena', 'The arena brings back exercises you have not solved, needed the solution or hints for, or solved more than a week ago. A mixed challenge gives you an exercise you know on a dataset you have not used for it.'],
    ['Privacy', 'Your progress stays in your browser and is never sent anywhere. Optional visit counting (GoatCounter, no cookies) and Google Analytics (cookies) run only if you allow them, and you can change your choice at any time. The full privacy notice is in Settings, under Privacy.'],
    ['Reset', 'Reset code puts the starter back. Reset data restores the original tables if you changed them with INSERT, UPDATE or DELETE. Both can be undone for 10 seconds.'],
-   ['Differences from a MySQL server', 'Division works as in MySQL: 7 / 2 is 3.5, and 100 * a / b keeps its decimals. Some PostgreSQL and SQL Server habits differ, so the model answers sometimes write 100.0, which works everywhere. Error messages and EXPLAIN output are worded differently from MySQL\u2019s. Stored procedures and triggers will be shown as reference cards in later modules.']].forEach(function (s) { p.appendChild(h('h2', { text: s[0] })); p.appendChild(h('p', { text: s[1] })); });
+   ['Differences from a MySQL server', 'Division works as in MySQL: 7 / 2 is 3.5, and 100 * a / b keeps its decimals. Some PostgreSQL and SQL Server habits differ, so the model answers sometimes write 100.0, which works everywhere. Error messages and EXPLAIN output are worded differently from MySQL\u2019s. WITH ROLLUP, UPDATE with JOIN, DELETE with LIMIT and ALTER TABLE ... MODIFY need a MySQL server; the editor tells you when you use one. Lengths such as VARCHAR(20) are not enforced. A real server also refuses a column in SELECT that is neither in GROUP BY nor inside COUNT, SUM or similar; GageQuery runs it but adds a note.']].forEach(function (s) { p.appendChild(h('h2', { text: s[0] })); p.appendChild(h('p', { text: s[1] })); });
   p.appendChild(h('h2', { text: 'Keyboard shortcuts' }));
   var t = h('table', { class: 'grid plain' }); var tb = h('tbody');
   [['Run', MOD_KEY + ' + Enter'], ['Check answer', MOD_KEY + ' + Shift + Enter'], ['Next hint', 'Alt + H'], ['Format SQL', 'Shift + Alt + F'], ['Autocomplete', 'Ctrl + Space'], ['Search', MOD_KEY + ' + K'], ['Leave the editor', 'Esc, then Tab']].forEach(function (r) { tb.appendChild(h('tr', null, h('td', { text: r[0] }), h('td', null, h('code', { text: r[1] })))); });
@@ -1687,17 +1820,37 @@ function viewAbout() {
 /* ================================================================ palette */
 function openPalette() {
   var dlg = $('#palette'); dlg.hidden = false;
-  var input = $('#pal-input'), list = $('#pal-list'); input.value = ''; render(); input.focus();
-  var items = [['Home', 'home'], ['Course map', 'learn'], ['Datasets', 'datasets'], ['Practice arena', 'practice'], ['Playground', 'playground'], ['My progress', 'progress'], ['Settings', 'settings'], ['Feedback', 'feedback'], ['Privacy', 'privacy'], ['How it works', 'about']];
-  MODS.forEach(function (m) { items.push(['Module ' + m.number + ': ' + m.title, m.id]); m.exercises.forEach(function (e) { items.push(['M' + m.number + ' Exercise ' + e.n + ' (' + e.level + '): ' + e.v[curDs()].task.slice(0, 70), e.id]); }); });
-  ORDER.forEach(function (d) { items.push(['Use dataset: ' + dsLabel(d), 'ds:' + d]); });
+  var input = $('#pal-input'), list = $('#pal-list'); input.value = ''; input.focus();
+  /* each item: label, where it goes, extra words to search, how much a hit matters (pages and modules first) */
+  var items = [['Home', 'home'], ['Course map', 'learn'], ['Datasets', 'datasets', 'tables data'], ['Practice arena', 'practice', 'review'], ['Playground', 'playground', 'editor'], ['My progress', 'progress', 'badges streak xp'],
+    ['Settings', 'settings', 'theme dark light reset download import'], ['Feedback', 'feedback', 'contact email'], ['Privacy', 'privacy', 'cookies'], ['How it works', 'about', 'help shortcuts functions']].map(function (x) { return [x[0], x[1], x[2] || '', 3]; });
+  MODS.forEach(function (m) {
+    items.push(['Module ' + m.number + ': ' + m.title, m.id, '', 3]);
+    m.concepts.forEach(function (c) { items.push([c.term.replace(/`/g, '') + ' \u00b7 concept in Module ' + m.number, m.id + '-concepts', c.what + ' ' + (c.whenWhy || ''), 2]); });
+    m.examples.forEach(function (e) { items.push([e.title.replace(/`/g, '') + ' \u00b7 example in Module ' + m.number, m.id + '-examples', e.explanation, 1]); });
+    m.exercises.forEach(function (e) { items.push(['M' + m.number + ' Exercise ' + e.n + ' (' + e.level + '): ' + e.v[curDs()].task.replace(/`/g, '').slice(0, 70), e.id, e.concepts.join(' ') + ' ' + e.v[curDs()].task + ' ' + e.v[curDs()].story, 1]); });
+  });
+  ORDER.forEach(function (d) { items.push(['Use dataset: ' + dsLabel(d), 'ds:' + d, '', 2]); });
   var sel = 0, shown = [];
+  /* every word must appear; a hit in the label counts for more than one in the text */
+  function find(q) {
+    var words = q.split(/\s+/);
+    return items.map(function (it, i) {
+      var label = it[0].toLowerCase(), all = label + ' ' + it[2].toLowerCase(), sc = 0;
+      if (!words.every(function (w) { return all.indexOf(w) >= 0; })) return null;
+      words.forEach(function (w) { if (label.indexOf(w) >= 0) sc += 4; });
+      if (label.indexOf(q) >= 0) sc += 4;
+      return { it: it, sc: sc + it[3], i: i };
+    }).filter(Boolean).sort(function (a, b) { return b.sc - a.sc || a.i - b.i; }).map(function (x) { return x.it; });
+  }
   function render() {
     var q = input.value.toLowerCase().trim();
-    shown = (items || []).filter(function (it) { return !q || it[0].toLowerCase().indexOf(q) >= 0; }).slice(0, 12);
+    shown = (q ? find(q) : items.filter(function (it) { return it[3] === 3; })).slice(0, 12);
     list.innerHTML = ''; sel = Math.min(sel, Math.max(0, shown.length - 1));
     shown.forEach(function (it, i) { list.appendChild(h('li', { role: 'option', 'aria-selected': i === sel ? 'true' : 'false', onclick: function () { go(it); } }, it[0])); });
+    if (!shown.length) list.appendChild(h('li', { class: 'pal-none', role: 'status', text: 'No results for \u201c' + input.value.trim() + '\u201d. Try a shorter word, such as join.' }));
   }
+  render();
   function go(it) { close(); if (it[1].indexOf('ds:') === 0) setDs(it[1].slice(3)); else navigate(it[1]); }
   function close() { dlg.hidden = true; input.oninput = null; input.onkeydown = null; }
   input.oninput = function () { sel = 0; render(); };
@@ -1767,7 +1920,7 @@ function route(keepScroll) {
   markRail();
   closeRail();
   window.scrollTo(0, keepScroll === true ? y : 0);
-  var h1 = pg.querySelector('h1'); document.title = (h1 ? h1.textContent + ' \u00b7 ' : '') + 'GageQuery';
+  var h1 = pg.querySelector('h1'); document.title = (h1 ? h1.textContent + ' \u00b7 ' : '') + (EX_BY_ID[r] ? SHORT[EX_BY_ID[r].mod.id] + ' \u00b7 ' : '') + 'GageQuery';
   var counted = EX_BY_ID[r] || (/^(m\d\d)(-(concepts|examples|exercises))?$/.test(r) && MOD_BY_ID[r.slice(0, 3)]) || /^(home|learn|playground|datasets|progress|practice|settings|about|privacy|feedback)$/.test(r) ? r : 'home';
   if (r !== 'notfound') { Analytics.page(counted, document.title); GA.page(counted, document.title); }
 }
@@ -1822,6 +1975,7 @@ function boot() {
     if (id === null) return;
     ev.preventDefault(); navigate(id);
   });
+  window.addEventListener('storage', otherTabSaved);
   document.addEventListener('keydown', function (e) {
     if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); openPalette(); }
     else if (currentPage && currentPage.__keys) currentPage.__keys(e);

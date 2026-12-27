@@ -130,7 +130,7 @@ def main():
             '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n'
             '<meta name="description" content="GageQuery: learn SQL by doing. From your first query to a capstone business review on six realistic datasets, every answer checked in your browser.">\n'
             + share_meta() +
-            '<link rel="icon" href="/favicon.svg" type="image/svg+xml">\n'
+            '<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">\n<link rel="icon" href="/favicon.svg" type="image/svg+xml">\n<link rel="apple-touch-icon" href="/apple-touch-icon.png">\n'
             + head + '\n</head>\n<body>' + body + '</body>\n</html>\n')
     open(os.path.join(DIST, 'index.html'), 'w', encoding='utf-8').write(page)
     print('dist/index.html %d KB; build/gagequery.artifact.html %d KB' % (len(page.encode()) // 1024, len(frag.encode()) // 1024))

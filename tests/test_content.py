@@ -63,7 +63,7 @@ def test_built_pages():
     assert '<html' not in frag and '<body' not in frag, 'artifact fragment must not carry its own document skeleton'
     assert 'QueryCraft' not in page, 'old product name leaked into the build'
     assert len(page.encode()) < 8 * 1024 * 1024
-    for f in ('favicon.svg', '_headers', 'robots.txt'):
+    for f in ('favicon.svg', 'favicon-32.png', 'apple-touch-icon.png', '_headers', 'robots.txt'):
         assert os.path.exists(os.path.join(ROOT, 'dist', f)), f
 
 
@@ -128,7 +128,7 @@ def test_text_comparisons_ignore_case_like_mysql(ds):
             if re.match(r'(VAR)?CHAR|TEXT', col[1], re.I) and not re.search(r'\b%s\s+\w+(\s*\(\s*\d+\s*\))?\s+COLLATE\s+NOCASE' % re.escape(col[0]), sql, re.I):
                 loose.append('%s.%s' % (name, col[0]))
     # digits, dates and money-as-text in the sign-up tables: case never matters there
-    allowed = {'phone', 'signup_date', 'sku', 'diagnosis_code', 'first_order_value', 'membership_fee', 'pledge_amount', 'amount_requested', 'deposit_paid'}
+    allowed = {'phone', 'signup_date', 'sku', 'first_order_value', 'membership_fee', 'pledge_amount', 'amount_requested', 'deposit_paid'}
     assert [x for x in loose if x.split('.')[1] not in allowed] == [], ds
 
 
@@ -150,3 +150,11 @@ def test_shared_links_get_a_title_description_and_image():
     png = open(os.path.join(ROOT, 'dist', 'og-image.png'), 'rb').read()
     assert png[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II', png[16:24]) == (1200, 627)
     assert len(png) < 5 * 1024 * 1024, 'LinkedIn rejects share images over 5 MB'
+
+
+def test_verifier_behaves_like_mysql():
+    from mysql_cases import CASES
+    out = subprocess.run([sys.executable, '-X', 'utf8', os.path.join(ROOT, 'scripts', 'build_content.py'), '--sql'], input=json.dumps([q for q, _ in CASES]),
+                         capture_output=True, text=True, encoding='utf-8', check=True).stdout
+    for (sql, want), got in zip(CASES, json.loads(out)):
+        assert (want in got if isinstance(want, str) else got == want), '%s\nwanted %r\ngot    %r' % (sql, want, got)

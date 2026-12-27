@@ -32,6 +32,45 @@
     });
   }
   function dayNum(d) { return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 864e5; }
+  /* Move the decimal point by text, so 1.005 and very small numbers round as MySQL DECIMALs do; n may be negative. */
+  function shift(x, k) { var p = String(x).split('e'); return Number(p[0] + 'e' + ((+p[1] || 0) + k)); }
+  function roundAt(v, n, how) {
+    var r = shift(how(shift(Math.abs(Number(v.toPrecision(12))), n)), -n);
+    return v < 0 && r ? -r : r;
+  }
+  function iso(d, time) { var t = d.toISOString(); return time ? t.slice(0, 19).replace('T', ' ') : t.slice(0, 10); }
+  var MS = { SECOND: 1e3, MINUTE: 6e4, HOUR: 36e5, DAY: 864e5, WEEK: 6048e5 }, MON = { MONTH: 1, QUARTER: 3, YEAR: 12 };
+  function shiftDate(s, n, unit) {
+    var d = pd(s); if (!d || n == null) return null;
+    n = Math.trunc(Number(n)); unit = String(unit).toUpperCase();
+    if (MS[unit]) d = new Date(d.getTime() + n * MS[unit]);
+    else {
+      var day = d.getUTCDate(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + n * MON[unit]);
+      d.setUTCDate(Math.min(day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()));
+    }
+    return iso(d, String(s).length > 10 || /SECOND|MINUTE|HOUR/.test(unit));
+  }
+  function stampDiff(u, a, b) {
+    var x = pd(a), y = pd(b); if (!x || !y) return null;
+    u = String(u).toUpperCase();
+    if (MS[u]) return Math.trunc((y - x) / MS[u]) + 0;
+    var sign = y < x ? -1 : 1, lo = sign < 0 ? y : x, hi = sign < 0 ? x : y;
+    var m = (hi.getUTCFullYear() - lo.getUTCFullYear()) * 12 + hi.getUTCMonth() - lo.getUTCMonth();
+    function rest(d) { return d.getUTCDate() * 864e5 + d.getTime() % 864e5; }
+    if (rest(hi) < rest(lo)) m--;
+    return sign * Math.floor(m / MON[u]) + 0;
+  }
+  function strToDate(s, f) {
+    if (s == null || f == null) return null;
+    var keys = [], two = '(\\d{1,2})', re = String(f).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%([a-zA-Z])/g, function (a, c) {
+      keys.push(c); return c === 'Y' ? '(\\d{4})' : c === 'b' || c === 'M' ? '([A-Za-z]+)' : two;
+    }), m = new RegExp('^\\s*' + re).exec(String(s)); if (!m) return null;
+    var g = {}; keys.forEach(function (k, i) { g[k] = m[i + 1]; });
+    var y = g.Y ? +g.Y : g.y ? (+g.y < 70 ? 2000 : 1900) + +g.y : 0, mon = +(g.m || g.c || 0), day = +(g.d || g.e || 0), name = g.b || g.M;
+    if (name) MONTHS.forEach(function (x, i) { if (x.slice(0, 3).toLowerCase() === name.slice(0, 3).toLowerCase()) mon = i + 1; });
+    var d = new Date(Date.UTC(y, mon - 1, day, +(g.H || 0), +(g.i || 0), +(g.s || g.S || 0)));
+    return !y || d.getUTCMonth() !== mon - 1 || d.getUTCDate() !== day ? null : iso(d, g.H != null);
+  }
   function register(db) {
     function variadic(name, fn) { Object.defineProperty(fn, 'length', { value: -1 }); db.create_function(name, fn); }
     variadic('CONCAT', function () {
@@ -46,11 +85,8 @@
     });
     variadic('ROUND', function (x, n) {          // MySQL DECIMAL-style half-up rounding
       if (x == null) return null;
-      n = n == null ? 0 : Math.trunc(n);
       var v = Number(x); if (!isFinite(v)) return null;
-      v = Number(v.toPrecision(12));
-      var r = Number(Math.round(Number(Math.abs(v) + 'e' + n)) + 'e-' + n);
-      return v < 0 ? -r : r;
+      return roundAt(v, n == null ? 0 : Math.trunc(n), Math.round);
     });
     db.create_function('DATE_FORMAT', function (s, f) { return dateFormat(s, f); });
     db.create_function('YEAR', function (s) { var d = pd(s); return d ? d.getUTCFullYear() : null; });
@@ -62,6 +98,41 @@
     db.create_function('MONTHNAME', function (s) { var d = pd(s); return d ? MONTHS[d.getUTCMonth()] : null; });
     db.create_function('DATEDIFF', function (a, b) { var x = pd(a), y = pd(b); return x && y ? Math.round(dayNum(x) - dayNum(y)) : null; });
     db.create_function('CURDATE', function () { return '2025-12-31'; });
+    db.create_function('NOW', function () { return '2025-12-31 00:00:00'; });
+    db.create_function('DATE_ADD', function (s, n, u) { return shiftDate(s, n, u); });
+    db.create_function('DATE_SUB', function (s, n, u) { return n == null ? null : shiftDate(s, -n, u); });
+    db.create_function('TIMESTAMPDIFF', function (u, a, b) { return stampDiff(u, a, b); });
+    db.create_function('LAST_DAY', function (s) { var d = pd(s); return d ? iso(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0))) : null; });
+    db.create_function('STR_TO_DATE', function (s, f) { return strToDate(s, f); });
+    db.create_function('DAYOFWEEK', function (s) { var d = pd(s); return d ? d.getUTCDay() + 1 : null; });
+    db.create_function('WEEKDAY', function (s) { var d = pd(s); return d ? (d.getUTCDay() + 6) % 7 : null; });
+    db.create_function('DAYOFYEAR', function (s) { var d = pd(s); return d ? dayNum(d) - Date.UTC(d.getUTCFullYear(), 0, 1) / 864e5 + 1 : null; });
+    db.create_function('WEEK', function (s) { var d = pd(s); return d ? Math.floor((dayNum(d) - Date.UTC(d.getUTCFullYear(), 0, 1) / 864e5 + 7 - d.getUTCDay()) / 7) : null; });
+    db.create_function('HOUR', function (s) { var d = pd(s); return d ? d.getUTCHours() : null; });
+    db.create_function('MINUTE', function (s) { var d = pd(s); return d ? d.getUTCMinutes() : null; });
+    db.create_function('SECOND', function (s) { var d = pd(s); return d ? d.getUTCSeconds() : null; });
+    db.create_function('CHAR_LENGTH', function (s) { return s == null ? null : Array.from(String(s)).length; });
+    db.create_function('SUBSTRING_INDEX', function (s, d, n) {
+      if (s == null || d == null || n == null) return null;
+      if (d === '' || n === 0) return '';
+      var p = String(s).split(d); return (n > 0 ? p.slice(0, n) : p.slice(n)).join(d);
+    });
+    db.create_function('RPAD', function (s, n, p) { if (s == null) return null; s = String(s); p = p == null || p === '' ? ' ' : String(p); while (s.length < n) s += p; return s.slice(0, n); });
+    db.create_function('REGEXP', function (p, s) { return p == null || s == null ? null : new RegExp(p, 'i').test(String(s)) ? 1 : 0; });
+    db.create_function('MOD', function (a, b) { return a == null || b == null || Number(b) === 0 ? null : a % b; });
+    db.create_function('INTDIV', function (a, b) { return a == null || b == null || Number(b) === 0 ? null : Math.trunc(a / b) + 0; });
+    db.create_function('CEILING', function (x) { return x == null ? null : Math.ceil(x) + 0; });
+    db.create_function('TRUNCATE', function (x, n) { return x == null || n == null ? null : roundAt(Number(x), Math.trunc(n), Math.trunc); });
+    db.create_function('FORMAT', function (x, n) {
+      if (x == null || n == null) return null;
+      n = Math.max(0, Math.trunc(n)); return roundAt(Number(x), n, Math.round).toLocaleString('en-US', { minimumFractionDigits: n, maximumFractionDigits: n });
+    });
+    function pick(sign) { return function () {
+      var a = Array.prototype.slice.call(arguments), num = a.every(function (x) { return typeof x === 'number'; });
+      if (a.some(function (x) { return x == null; })) return null;
+      return a.reduce(function (p, x) { var q = num ? x : String(x), r = num ? p : String(p); return (q > r ? 1 : -1) === sign && q !== r ? x : p; });
+    }; }
+    variadic('GREATEST', pick(1)); variadic('LEAST', pick(-1));
     db.create_function('LEFT', function (s, n) { return s == null || n == null ? null : String(s).slice(0, Math.max(0, n)); });
     db.create_function('RIGHT', function (s, n) { return s == null || n == null ? null : (n <= 0 ? '' : String(s).slice(-n)); });
     db.create_function('LOCATE', function (sub, s) { return s == null || sub == null ? null : String(s).toLowerCase().indexOf(String(sub).toLowerCase()) + 1; });
@@ -84,9 +155,49 @@
     if (cur.trim()) out.push(cur.trim());
     return out;
   }
-  /* Apply fn to the parts of a statement that are not inside quotes ('text', "text" or `name`). */
-  function outsideQuotes(sql, fn) {
-    return sql.split(/('(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`)/).map(function (part, i) { return i % 2 ? part : fn(part); }).join('');
+  /* MySQL syntax SQLite does not know. Quoted text is replaced by \u0001n\u0002 first, so only real SQL is changed.
+     Must match mysql_syntax() in scripts/build_content.py. Returns { error } for what cannot be translated. */
+  var PAREN = '\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\)', OP = '(?:\\u0001\\d+\\u0002|' + PAREN + '|\\w+(?:\\.\\w+)?(?:' + PAREN + ')?)';
+  var UNIT = '(SECOND|MINUTE|HOUR|DAY|WEEK|MONTH|QUARTER|YEAR)', AMOUNT = '(-?' + OP + '(?:\\s*[*+-]\\s*' + OP + ')*)';
+  var NOT_VALUE = /^(SELECT|AS|BY|WHERE|AND|OR|NOT|ON|FROM|DISTINCT|ASC|DESC|WHEN|THEN|ELSE|IN|LIMIT|HAVING|UNION|JOIN|SET|ORDER|GROUP)$/i;
+  function needsServer(what) { return { error: what + ' works in MySQL but is not available in GageQuery.' }; }
+  function mysqlSyntax(sql, notes) {
+    var keep = [], t = sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`/g, function (q) { keep.push(q); return '\u0001' + (keep.length - 1) + '\u0002'; }), again;
+    if (/\bWITH\s+ROLLUP\b/i.test(t)) return needsServer('WITH ROLLUP');
+    if (/^\s*UPDATE\b(?:(?!\bSET\b)[\s\S])*\bJOIN\b/i.test(t)) return needsServer('UPDATE with JOIN');
+    if (/^\s*DELETE\s+\w+\s+FROM\b/i.test(t)) return needsServer('DELETE with JOIN');
+    if (/^\s*(DELETE|UPDATE)\b[\s\S]*\bLIMIT\s+\d+\s*$/i.test(t)) return needsServer('LIMIT in UPDATE or DELETE');
+    if (/^\s*ALTER\s+TABLE\b[\s\S]*\b(MODIFY|CHANGE)\b/i.test(t)) return needsServer('ALTER TABLE ... MODIFY');
+    /* dates: "today" is fixed */
+    if (/\b(CURDATE|NOW)\s*\(|\bCURRENT_(DATE|TIMESTAMP)\b/i.test(t)) notes.push('Today is fixed at 2025-12-31 so that answers stay the same.');
+    t = t.replace(/\bON\s+UPDATE\s+CURRENT_TIMESTAMP\b(\s*\(\s*\))?/gi, '')
+      .replace(/\bDEFAULT\s+CURRENT_DATE\b(\s*\(\s*\))?/gi, "DEFAULT '2025-12-31'").replace(/\bDEFAULT\s+(?:CURRENT_TIMESTAMP\b(\s*\(\s*\))?|NOW\s*\(\s*\))/gi, "DEFAULT '2025-12-31 00:00:00'")
+      .replace(/\bCURRENT_DATE\b(\s*\(\s*\))?/gi, 'CURDATE()').replace(/\bCURRENT_TIMESTAMP\b(\s*\(\s*\))?/gi, 'NOW()');
+    t = t.replace(new RegExp('\\bEXTRACT\\s*\\(\\s*' + UNIT + '\\s+FROM\\b', 'gi'), '$1(').replace(new RegExp('\\bTIMESTAMPDIFF\\s*\\(\\s*' + UNIT + '\\s*,', 'gi'), "TIMESTAMPDIFF('$1',");
+    do { again = t; t = t.replace(new RegExp('(' + OP + ')\\s*([+-])\\s*INTERVAL\\s+' + AMOUNT + '\\s+' + UNIT + '\\b', 'i'), function (a, x, sign, n, u) { return (sign === '+' ? 'DATE_ADD(' : 'DATE_SUB(') + x + ', ' + n + ", '" + u + "')"; }); } while (t !== again);
+    t = t.replace(new RegExp(',\\s*INTERVAL\\s+' + AMOUNT + '\\s+' + UNIT + '\\b', 'gi'), ", $1, '$2'");
+    /* operators */
+    t = t.replace(/&&/g, ' AND ').replace(/\bRLIKE\b/gi, 'REGEXP');
+    t = t.replace(/(\w+|[)\u0002])(\s+)MOD\s+(?=(\w+|\u0001))/gi, function (a, l, sp, r) { return NOT_VALUE.test(l) || NOT_VALUE.test(r) ? a : l + ' % '; });
+    var div = new RegExp('([*/%]\\s*)?(' + OP + ')\\s+DIV\\s+(' + OP + ')', 'i'), bad = false;
+    do { again = t; t = t.replace(div, function (a, before, x, y) { if (NOT_VALUE.test(x) || NOT_VALUE.test(y)) return a; if (before) bad = true; return 'INTDIV(' + x + ', ' + y + ')'; }); } while (t !== again && !bad);
+    if (bad) return { error: 'GageQuery needs brackets here: write (a * b) DIV c, so it is clear what is divided.' };
+    t = t.replace(/\//g, '*1.0/');       // MySQL division keeps decimals (7 / 2 = 3.5); SQLite drops them for whole numbers
+    /* GROUP_CONCAT(x ORDER BY y SEPARATOR ', ') */
+    t = t.replace(new RegExp('\\bGROUP_CONCAT\\s*(' + PAREN + ')', 'gi'), function (a, args) {
+      var m = /^\(\s*(DISTINCT\s+)?([\s\S]*?)(\s+ORDER\s+BY\s+[\s\S]*?)?\s+SEPARATOR\s+([\s\S]+?)\s*\)$/i.exec(args), o;
+      if (!m) return a;
+      o = m[3] || '';
+      if (!m[1]) return 'GROUP_CONCAT(' + m[2] + ', ' + m[4] + o + ')';
+      return "REPLACE(REPLACE(GROUP_CONCAT(DISTINCT REPLACE(" + m[2] + ", ',', CHAR(1))" + o + "), ',', " + m[4] + "), CHAR(1), ',')";
+    });
+    /* inserts and tables */
+    t = t.replace(/^(\s*INSERT)\s+IGNORE\b(\s+INTO\b)?/i, '$1 OR IGNORE INTO');
+    var dup = /\bON\s+DUPLICATE\s+KEY\s+UPDATE\b/i.exec(t);
+    if (dup) t = t.slice(0, dup.index) + 'ON CONFLICT DO UPDATE SET' + t.slice(dup.index + dup[0].length).replace(/\bVALUES\s*\(\s*([^()\s]+)\s*\)/gi, 'excluded.$1');
+    if (/^\s*CREATE\s+(TEMPORARY\s+)?TABLE\b/i.test(t)) t = t.replace(/\b(?:TINY|SMALL|MEDIUM|BIG)?INT(?:EGER)?(?:\s*\(\s*\d+\s*\))?(?:\s+UNSIGNED)?(?=[^,]*\bAUTO_INCREMENT\b(?!\s*=))/gi, 'INTEGER');   // INTEGER keys number themselves in SQLite
+    t = t.replace(/\bENGINE\s*=\s*\w+/gi, '').replace(/\bAUTO_INCREMENT\b(\s*=\s*\d+)?/gi, '');
+    return { sql: t.replace(/\u0001(\d+)\u0002/g, function (a, n) { return keep[+n]; }) };
   }
   function rewrite(st) {
     var notes = [], t = st;
@@ -95,6 +206,11 @@
     if (/^\s*SHOW\s+TABLES\s*$/i.test(t)) return { sql: "SELECT name AS table_name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name", notes: notes };
     var d = /^\s*(?:DESCRIBE|DESC|SHOW\s+COLUMNS\s+FROM)\s+`?([A-Za-z_]\w*)`?\s*$/i.exec(t);
     if (d) return { sql: "SELECT name AS Field, type AS Type, CASE WHEN \"notnull\"=1 THEN 'NO' ELSE 'YES' END AS \"Null\", CASE WHEN pk>0 THEN 'PRI' ELSE '' END AS \"Key\" FROM pragma_table_info('" + d[1] + "')", notes: notes };
+    var ix = /^\s*SHOW\s+(?:INDEX|INDEXES|KEYS)\s+(?:FROM|IN)\s+`?(\w+)`?\s*$/i.exec(t);
+    if (ix) return { sql: "SELECT l.name AS Key_name, i.name AS Column_name, 1 - l.\"unique\" AS Non_unique FROM pragma_index_list('" + ix[1] + "') l JOIN pragma_index_info(l.name) i ORDER BY l.seq, i.seqno", notes: notes };
+    var ct = /^\s*SHOW\s+CREATE\s+TABLE\s+`?(\w+)`?\s*$/i.exec(t);
+    if (ct) return { sql: "SELECT name AS \"Table\", REPLACE(sql, ' COLLATE NOCASE', '') AS \"Create Table\" FROM sqlite_master WHERE LOWER(name) = LOWER('" + ct[1] + "')", notes: notes };
+    if (/^\s*SHOW\s+(DATABASES|SCHEMAS)\s*$/i.test(t)) return { error: 'Each GageQuery dataset is a single database, so there is no list to show. Try SHOW TABLES.' };
     var tr = /^\s*TRUNCATE\s+(?:TABLE\s+)?`?([A-Za-z_]\w*)`?\s*$/i.exec(t);
     if (tr) return { sql: 'DELETE FROM ' + tr[1], notes: ['TRUNCATE runs as DELETE in this browser engine. On a MySQL server it is faster, resets AUTO_INCREMENT and cannot be rolled back.'] };
     if (/^\s*START\s+TRANSACTION\b/i.test(t)) t = t.replace(/^\s*START\s+TRANSACTION/i, 'BEGIN');
@@ -103,9 +219,9 @@
     if (cr) t = 'DROP VIEW IF EXISTS ' + cr[1] + ';\n' + t.replace(/^\s*CREATE\s+OR\s+REPLACE\s+VIEW/i, 'CREATE VIEW');
     t = t.replace(/\bAS\s+(?:SIGNED|UNSIGNED)(?:\s+INTEGER)?\b/gi, 'AS INTEGER');
     t = t.replace(/^\s*DROP\s+INDEX\s+(IF\s+EXISTS\s+)?(\w+)\s+ON\s+\w+/i, function (a, ie, name) { return 'DROP INDEX ' + (ie || '') + name; });
-    /* MySQL division always keeps decimals (7 / 2 = 3.5); SQLite drops them when both sides are whole numbers. */
-    t = outsideQuotes(t, function (s) { return s.replace(/\//g, '*1.0/'); });
-    t = t.replace(/\bENGINE\s*=\s*\w+/gi, '').replace(/\bAUTO_INCREMENT\b/gi, '');
+    var my = mysqlSyntax(t, notes);
+    if (my.error) return my;
+    t = my.sql;
     return { sql: t, notes: notes };
   }
   function exec(db, sql, rowCap) {

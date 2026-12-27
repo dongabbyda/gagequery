@@ -7,5 +7,6 @@ __pycache__/
 .venv/
 test-results/
 *.png
-!public/og-image.png
+!public/*.png
+!gagequery-logo/*.png
 .DS_Store

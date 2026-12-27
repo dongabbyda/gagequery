@@ -182,6 +182,7 @@ a.mod-card:hover{border-color:var(--accent)}
 .ex-card:hover{border-color:var(--accent)}
 .ex-card p{margin:4px 0 0}
 .ex-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ex-top h1{font:700 1em/1.4 var(--sans);margin:0;letter-spacing:0}
 
 /* ---------- editor (CodeMirror) ---------- */
 .ed{border:1px solid var(--code-line);border-radius:10px;overflow:hidden;background:var(--code-bg)}
@@ -336,6 +337,7 @@ table.grid.plain td{font-family:var(--sans);font-size:15px;white-space:normal}
 /* ---------- palette, toasts ---------- */
 .palette{position:fixed;inset:0;z-index:70;background:rgba(5,8,20,.45);display:flex;justify-content:center;align-items:flex-start;padding-top:12vh;padding-left:16px;padding-right:16px}
 .palette[hidden]{display:none}
+.pal-box .pal-none,.pal-box .pal-none:hover{color:var(--muted);cursor:default;background:none}
 .pal-box{width:min(620px,100%);background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.35);overflow:hidden}
 #pal-input{width:100%;font:inherit;font-size:17px;border:0;border-bottom:1px solid var(--line);padding:14px 16px;background:var(--surface);color:var(--ink);outline:none}
 #pal-list{list-style:none;margin:0;padding:6px;max-height:50vh;overflow:auto}
@@ -451,6 +453,9 @@ a.mod-card:hover,.ex-card:hover,.ds-card:hover{box-shadow:var(--shadow-2);transf
 .arena-hide{font-size:14.5px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer}
 .ds-chip{padding:1px 9px;font-size:12px}
 @media (max-width:700px){.arena-hero{padding:18px;background:linear-gradient(160deg,#0b1024 0%,#1c2452 60%,#2b3470 100%)}.arena-controls{width:100%}.arena-seg{gap:0;padding:4px 6px 4px 10px}.arena-seg-lbl{margin-right:2px}.arena-opt{padding:5px 8px}.arena-select{width:100%}.arena-select select{max-width:none;flex:1}}
+.hero-help{align-self:center;padding:8px 6px;font-weight:600}
+.backup-note{margin:12px 0;padding:10px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
+.backup-note p{margin:0 0 8px}
 /* settings */
 .set-tabs{margin-top:0}
 .seg{display:inline-flex;flex-wrap:wrap;gap:2px;padding:3px;background:var(--surface-2);border:1px solid var(--line);border-radius:10px}

@@ -136,7 +136,7 @@ EXAMPLES = [
       pre=each(setup),
       v=each(lambda d: "INSERT INTO %(t)s (%(cols)s)\nVALUES (1, %(ok)d, 'OK-1', 1, '2026-01-01');\n\nINSERT INTO %(t)s (%(cols)s)\nVALUES (2, 99999, 'BAD-1', 1, '2026-01-01');" % dict(d, cols=cols(d), ok=d['real'][0][0]))),
  dict(title='Auto-numbered ids and changing a column type (MySQL server)', level='Medium', ref=True,
-      explanation='Two common MySQL commands the browser engine cannot run. AUTO_INCREMENT numbers new rows for you, so you leave the id out of INSERT. MODIFY COLUMN changes a column\'s type or rules. In the exercises, ids are given so results match MySQL exactly.',
+      explanation='Two common MySQL commands. AUTO_INCREMENT numbers new rows for you, so you leave the id out of INSERT; you can try it in the Playground. MODIFY COLUMN changes a column\'s type or rules, and needs a real MySQL server. In the exercises, ids are given so results match MySQL exactly.',
       v=each(lambda d: "-- MySQL: let the database number new rows\nCREATE TABLE %(t)s_log (\n    log_id INT AUTO_INCREMENT PRIMARY KEY,\n    note VARCHAR(200) NOT NULL\n);\nINSERT INTO %(t)s_log (note) VALUES ('first'), ('second');  -- log_id becomes 1, 2\n\n-- MySQL: change a column's type or rules\nALTER TABLE %(t)s MODIFY COLUMN %(code)s VARCHAR(40) NOT NULL;" % d)),
 ]
 
