@@ -622,7 +622,7 @@ function hint1(ex, ds) { var t = tablesIn(ex.v[ds].sql); return 'Look at ' + (t.
 
 /* ================================================================ friendly errors */
 function lev(a, b) { a = a.toLowerCase(); b = b.toLowerCase(); var d = []; for (var i = 0; i <= a.length; i++) { d[i] = [i]; } for (var j = 1; j <= b.length; j++) d[0][j] = j; for (i = 1; i <= a.length; i++) for (j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; }
-function friendly(msg, tables) {
+function friendly(msg, tables, sql) {
   var m, cols = [], names = (tables || []).map(function (t) { return t.name; });
   (tables || []).forEach(function (t) { t.cols.forEach(function (c) { cols.push({ col: c.name, table: t.name }); }); });
   if (msg === 'TIMEOUT') return 'This query was still running after 3 seconds, so it was stopped. Check that every JOIN has an ON clause and that a recursive query has a stopping condition.';
@@ -633,6 +633,7 @@ function friendly(msg, tables) {
     return 'There is no column called <code>' + esc(m[1]) + '</code>.' + (best && bd <= 3 ? ' Did you mean <code>' + esc(best.col) + '</code>? It is in: ' + esc(where.join(', ')) + '.' : ' Open the Schema panel to see the column names.') + (m[1].indexOf('.') > 0 ? ' Also check that the alias before the dot is defined in FROM or JOIN.' : '');
   }
   if ((m = /no such table: (\w+)/.exec(msg))) {
+    if (hasOwn(DSETS[curDs()].rowCounts, m[1].toLowerCase())) return 'The table <code>' + esc(m[1]) + '</code> has been dropped or renamed. Use Reset data to bring the original tables back.';
     var bt = null, btd = 99; names.forEach(function (n) { var d = lev(m[1], n); if (d < btd) { btd = d; bt = n; } });
     return 'There is no table called <code>' + esc(m[1]) + '</code> in this dataset.' + (bt && btd <= 3 ? ' Did you mean <code>' + esc(bt) + '</code>?' : ' The tables are: ' + esc(names.join(', ')) + '.');
   }
@@ -641,6 +642,7 @@ function friendly(msg, tables) {
   if (/HAVING clause on a non-aggregate|GROUP BY clause is required/i.test(msg)) return 'HAVING filters groups, so it needs a GROUP BY before it. Add GROUP BY, or use WHERE for a plain row filter.';
   if ((m = /near "([^"]*)": syntax error/.exec(msg))) {
     var t = m[1];
+    if (/^FROM$/i.test(t) && /\bSELECT\s+FROM\b/i.test(String(sql || '').replace(/--[^\n]*/g, ''))) return 'Type what you want to see after SELECT: column names, or <code>*</code> for every column.';
     if (/^(FROM|WHERE|GROUP|ORDER|LIMIT|HAVING)$/i.test(t)) return 'Something is wrong just before <code>' + esc(t) + '</code>. The usual cause is a comma after the last column in SELECT, or a missing value at the end of a condition.';
     if (t === ',') return 'There is an extra or misplaced comma. Commas go between columns, never before FROM or after the last item.';
     return 'SQL could not read the query near <code>' + esc(t) + '</code>. Check spelling, commas between columns, and that every quote and bracket is closed.';
@@ -767,7 +769,7 @@ function renderResult(into, res, extra) {
   if (res.error) {
     return getSchema(curDs()).catch(function () { return []; }).then(function (tables) {
       var box = h('div', { class: 'err', role: 'alert' });
-      box.appendChild(h('p', { class: 'err-main', html: friendly(res.error, tables) }));
+      box.appendChild(h('p', { class: 'err-main', html: friendly(res.error, tables, res.failed) }));
       if (res.error !== 'TIMEOUT') box.appendChild(h('p', { class: 'err-raw', text: 'Engine message' + (res.count > 1 ? ' (statement ' + res.stmt + ' of ' + res.count + ')' : '') + ': ' + res.error }));
       into.appendChild(box);
     });
@@ -1174,6 +1176,7 @@ function runCell(item, ds, opts) {
 
 /* ---------------------------------------------------------------- exercise workspace */
 function emptyResult() { return h('p', { class: 'res-empty', text: 'Your result appears here. Run to preview it; when it looks right, press Check answer.' }); }
+function nRows(n) { return n + (n === 1 ? ' row' : ' rows'); }
 function viewExercise(ex) {
   var m = ex.mod, ds = curDs(), v = ex.v[ds];
   var p = page('wide');
@@ -1277,12 +1280,21 @@ function viewExercise(ex) {
     paintState();
   }
   function paintState() { var c = task.querySelector('.state'); if (c) c.replaceWith(stateChip(ex.id)); }
+  function emptyEditor() {
+    if (ed.get().replace(/--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\//g, '').replace(/[\s;]+/g, '')) return false;
+    fb.innerHTML = ''; out.innerHTML = ''; out.appendChild(h('p', { class: 'res-empty', text: 'The editor is empty. Write your query first, then run or check it.' }));
+    return true;
+  }
   function run() {
+    ed.cm.closeHint();
+    if (emptyEditor()) return;
     out.innerHTML = '<p class="muted">Running\u2026</p>';
     markActive();
     Engine.req(ds, { cmd: 'run', sql: ed.get(), pre: v.pre }).then(function (r) { if (r.timeout) r.error = 'TIMEOUT'; renderResult(out, r); });
   }
   function check() {
+    ed.cm.closeHint();
+    if (!ed.all().trim() || emptyEditor()) { emptyEditor(); return; }
     fb.innerHTML = '<p class="muted">Checking on fresh copies of the data\u2026</p>';
     var learner = ed.all();
     var bare = learner.replace(/--[^\n]*/g, '');
@@ -1319,10 +1331,10 @@ function viewExercise(ex) {
       } else {
         var bx = h('div', { class: 'fb no', role: 'status' });
         var title = { 'no-rows': cmp.msg, columns: cmp.msg, order: cmp.msg, rule: 'The result is right, but the task has a rule: ' + cmp.msg,
-          missing: 'Close. You have ' + r.mine.total + ' rows; the answer has ' + r.expected.total + '. Some rows are missing.',
-          extra: 'You have ' + r.mine.total + ' rows; the answer has ' + r.expected.total + '. Some rows should not be there.',
-          duplicates: 'You have ' + r.mine.total + ' rows; the answer has ' + r.expected.total + '. Some rows appear more than once.',
-          values: r.mine.total !== r.expected.total ? 'You have ' + r.mine.total + ' rows; the answer has ' + r.expected.total + ', and some values differ.' : 'Same number of rows as the answer, but some values differ.' }[cmp.kind];
+          missing: 'Close. You have ' + nRows(r.mine.total) + '; the answer has ' + r.expected.total + '. Some rows are missing.',
+          extra: 'You have ' + nRows(r.mine.total) + '; the answer has ' + r.expected.total + '. Some rows should not be there.',
+          duplicates: 'You have ' + nRows(r.mine.total) + '; the answer has ' + r.expected.total + '. Some rows appear more than once.',
+          values: r.mine.total !== r.expected.total ? 'You have ' + nRows(r.mine.total) + '; the answer has ' + r.expected.total + ', and some values differ.' : 'Same number of rows as the answer, but some values differ.' }[cmp.kind];
         if (v.verify && cmp.kind !== 'rule' && cmp.kind !== 'columns' && cmp.kind !== 'no-rows') title = v.verifyMsg || 'After your SQL ran, the check query did not give the expected result.';
         bx.appendChild(h('p', { class: 'fb-title', text: title }));
         if (!v.verify && r.mine.rows && cmp.kind !== 'rule') bx.appendChild(renderChecklist(checklist(r.mine, r.expected, cmp)));
@@ -1353,6 +1365,8 @@ function viewExercise(ex) {
     });
   }
   var resetMenu = h('div', { class: 'menu', hidden: true }, h('button', { class: 'btn sm', type: 'button', text: 'Reset code', onclick: function () { resetMenu.hidden = true; resetCode(); } }), h('button', { class: 'btn sm', type: 'button', text: 'Reset data', onclick: function () { resetMenu.hidden = true; resetData(); } }));
+  p.addEventListener('click', function (e) { if (!resetMenu.hidden && !resetMenu.parentNode.contains(e.target)) resetMenu.hidden = true; });
+  resetMenu.addEventListener('keydown', function (e) { if (e.key === 'Escape') { resetMenu.hidden = true; resetBtn.focus(); } });
   var resetBtn = h('button', { class: 'btn ghost sm', type: 'button', text: 'Reset', 'aria-haspopup': 'true', onclick: function () { resetMenu.hidden = !resetMenu.hidden; } });
   var schemaBtn = h('button', { class: 'btn ghost sm', type: 'button', text: 'Schema', 'aria-expanded': 'false', onclick: function () { toggleSchema(schemaBox, schemaBtn, ds, function (txt) { ed.cm.replaceSelection(txt); ed.focus(); }); } });
   /* three groups: do (run, check), get help (hint, solution), tools (format, schema, reset) */
@@ -1681,7 +1695,9 @@ function dataSection(p) {
   var area = h('textarea', { class: 'export', rows: '3', 'aria-label': 'Progress as text, for copying or pasting', placeholder: 'Or paste copied progress text here', spellcheck: 'false' });
   var exportBtn = h('button', { class: 'btn ghost', type: 'button', text: 'Copy as text', onclick: function () { copyText(progressText(), exportBtn); } });
   var importBtn = h('button', { class: 'btn ghost', type: 'button', text: 'Import pasted text', onclick: function () { importProgress(area.value); } });
-  var armed = false, clearBtn = h('button', { class: 'btn ghost', type: 'button', text: 'Reset all progress', onclick: function () { if (!armed) { armed = true; clearBtn.textContent = 'Click again to erase everything'; return; } S.progress = {}; S.helped = {}; S.hints = {}; S.drafts = {}; S.days = {}; S.reviewed = {}; save(); toast('Progress erased.'); route(true); } });
+  var armed = false, clearBtn = h('button', { class: 'btn ghost', type: 'button', text: 'Reset all progress', onclick: function () { if (!armed) { armed = true; clearBtn.textContent = 'Click again to erase everything'; return; } var before = {}; MAPS.forEach(function (n) { before[n] = S[n]; S[n] = {}; }); save(); paintRail();
+    toast('Progress erased.', { label: 'Undo', fn: function () { MAPS.forEach(function (n) { S[n] = before[n]; }); save(); paintRail(); toast('Your progress is back.'); route(true); } });
+    route(true); } });
   p.appendChild(h('div', { class: 'actions' }, downloadBtn, uploadBtn, fileInput));
   p.appendChild(h('details', { class: 'all-concepts' }, h('summary', { text: 'Copy and paste instead' }), area, h('div', { class: 'actions' }, exportBtn, importBtn)));
   p.appendChild(h('div', { class: 'actions' }, clearBtn));
