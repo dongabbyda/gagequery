@@ -1008,3 +1008,34 @@ def test_correct_answer_without_order_by_gets_a_warning(app, solution):
     assert state == 'ok' and 'only ORDER BY guarantees it' in text
     sub = 'SELECT * FROM (' + sql.rstrip('; \n') + ') t'
     assert 'only ORDER BY guarantees it' in app.check(sub)[1], 'a sort inside a subquery does not count'
+
+
+def test_ungrouped_columns_get_a_note_only_when_mysql_would_refuse(app):
+    def noted(sql): playground_rows(app, sql); app.page.wait_for_timeout(120); return 'would refuse' in app.page.inner_text('main .res')
+    assert noted('SELECT country, city, COUNT(*) FROM customers GROUP BY country')
+    assert noted('SELECT status, COUNT(*) FROM orders')
+    assert noted('SELECT c.first_name, o.status, COUNT(*) AS n FROM orders o JOIN customers c ON c.customer_id = o.customer_id GROUP BY o.status')
+    for fine in ('SELECT c.customer_id, c.first_name, COUNT(*) FROM customers c GROUP BY c.customer_id', 'SELECT country AS place, COUNT(*) FROM customers GROUP BY place', 'SELECT country, COUNT(*) FROM customers GROUP BY 1',
+                 'SELECT o.customer_id, c.first_name, COUNT(*) FROM orders o JOIN customers c ON c.customer_id = o.customer_id GROUP BY o.customer_id', "SELECT status, COUNT(*) FROM orders WHERE status = 'Shipped'",
+                 'WITH x AS (SELECT country, city FROM customers) SELECT country, city, COUNT(*) FROM x GROUP BY country', 'SELECT city, (SELECT COUNT(*) FROM orders) AS n FROM customers'):
+        assert not noted(fine), fine
+
+
+def test_backup_reminder_appears_once_after_ten_solved(app_factory, solution):
+    ids = ["m00-e01", "m00-e02", "m00-e03"] + ["m01-e0%d" % i for i in range(1, 7)]
+    app = app_factory('m03-e01', init_script=SEEDED % ', '.join("'%s': {state: 'solved', ds: 'sales', at: 5}" % i for i in ids))
+    app.page.wait_for_selector('.task')
+    assert 'keep a backup file' in app.check(solution('m03', 1, 'sales'))[1]
+    app.open_exercise('m03-e02', 'sales')
+    assert 'keep a backup file' not in app.check(solution('m03', 2, 'sales'))[1]
+
+
+def test_homepage_links_to_help_phone_editor_wraps_and_schema_shows_new_tables(app_factory):
+    app = app_factory('home', viewport=(390, 844))
+    app.page.click('main a:has-text("How it works")'); app.page.wait_for_selector("h1:has-text('Real SQL')")
+    app.go('playground'); app.page.wait_for_selector('main .CodeMirror')
+    assert app.page.evaluate("document.querySelector('main .CodeMirror').CodeMirror.getOption('lineWrapping')") is True
+    app.page.click("main button:has-text('Schema')"); app.page.wait_for_selector('.tcard'); app.page.click("main button:has-text('Schema')")
+    app.page.evaluate("document.querySelector('main .CodeMirror').CodeMirror.setValue('CREATE TABLE brand_new (id INT);')")
+    app.page.click("main button:text-is('Run')"); app.page.wait_for_selector("main .res:has-text('Done')")
+    app.page.click("main button:has-text('Schema')"); app.page.wait_for_selector(".tcard:has-text('brand_new')")

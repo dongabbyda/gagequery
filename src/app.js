@@ -747,7 +747,7 @@ function makeEditor(value, opts) {
   var host = h('div', { class: 'ed' });
   var cm = CodeMirror(host, {
     value: value, mode: 'text/x-mysql', theme: 'qc', lineNumbers: true, matchBrackets: true, indentUnit: 4, tabSize: 4,
-    viewportMargin: Infinity, lineWrapping: false, readOnly: !!opts.readOnly, screenReaderLabel: opts.label || 'SQL editor',
+    viewportMargin: Infinity, lineWrapping: window.matchMedia('(max-width:700px)').matches, readOnly: !!opts.readOnly, screenReaderLabel: opts.label || 'SQL editor',
     extraKeys: {
       'Ctrl-Enter': function () { opts.onRun && opts.onRun(); }, 'Cmd-Enter': function () { opts.onRun && opts.onRun(); },
       'Shift-Ctrl-Enter': function () { opts.onCheck && opts.onCheck(); }, 'Shift-Cmd-Enter': function () { opts.onCheck && opts.onCheck(); },
@@ -765,7 +765,51 @@ function makeEditor(value, opts) {
 function updateHintTables(ds) { getSchema(ds).then(function (t) { for (var k in CM_HINT_TABLES) delete CM_HINT_TABLES[k]; t.forEach(function (x) { CM_HINT_TABLES[x.name] = x.cols.map(function (c) { return c.name; }); }); }).catch(function () {}); }
 
 /* ================================================================ results */
-function renderResult(into, res, extra) {
+function runSql(into, ds, sql, pre) {
+  into.innerHTML = '<p class="muted">Running\u2026</p>';
+  return Engine.req(ds, { cmd: 'run', sql: sql, pre: pre }).then(function (r) {
+    if (/\b(CREATE|ALTER|DROP)\b/i.test(sql + ' ' + (pre || ''))) delete schemaCache[ds];
+    if (r.timeout) r.error = 'TIMEOUT';
+    return renderResult(into, r, sql);
+  });
+}
+/* MySQL 8 refuses a plain column that is neither grouped nor inside COUNT, SUM and so on; SQLite shows a value from any row.
+   Returns the first such column, or null. Speaks up only when sure: views, CTEs, subqueries in FROM and UNION are skipped, and
+   columns fixed by a grouped key (or by a join or an = in WHERE) are fine, as they are in MySQL. */
+function ungroupedColumn(sql, tables) {
+  var t = sql.replace(/--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\//g, ' ').replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"/g, '0').replace(/`/g, ''), was;
+  t = t.replace(/[\s;]+$/, '').split(';').pop();
+  do { was = t; t = t.replace(/\([^()]*\)/g, '\u0001'); } while (t !== was);
+  t = t.toLowerCase().replace(/\s+/g, ' ').trim();
+  var m = /^select (?:distinct )?(.*?) from (.*?)(?: where (.*?))?(?: group by (.*?))?(?: having .*?)?(?: order by .*?)?(?: limit .*)?$/.exec(t);
+  if (!m || /\b(union|intersect|except|over|window)\b/.test(t)) return null;
+  var from = m[2], names = [], known = {}, fixed = {}, items = m[1].split(',').map(function (x) { return x.trim(); });
+  from.replace(/(?:^|,|\bjoin) *(\w+|\u0001)/g, function (a, n) { names.push(n); });
+  var used = names.map(function (n) { return tables.filter(function (x) { return x.name.toLowerCase() === n; })[0]; });
+  if (!used.length || used.some(function (x) { return !x; })) return null;
+  used.forEach(function (x) { x.cols.forEach(function (c) { known[c.name.toLowerCase()] = true; }); });
+  function bare(x) { var b = /^(?:\w+\.)?([a-z_]\w*)(?: (?:as )?\w+)?$/.exec(x); return b && known[b[1]] ? b[1] : null; }
+  if (m[4] === undefined && !items.some(function (x) { return /\b(count|sum|avg|min|max|group_concat) ?\u0001/.test(x); })) return null;
+  (m[4] || '').split(',').forEach(function (g) {
+    g = g.trim();
+    var it = /^\d+$/.test(g) ? items[g - 1] : bare(g) ? g : items.filter(function (x) { return x.split(' ').pop() === g; })[0];
+    if (it && bare(it)) fixed[bare(it)] = true;
+  });
+  (m[3] || '').replace(/(?:\w+\.)?(\w+) ?=/g, function (a, c) { fixed[c] = true; });
+  var pairs = [], n = -1;
+  (from + ' ' + (m[3] || '')).replace(/(?:\w+\.)?(\w+) ?= ?(?:\w+\.)?(\w+)/g, function (a, x, y) { pairs.push([x, y]); });
+  if (/\u0001/.test(from)) used.forEach(function (x) { x.cols.forEach(function (c) { if (c.pk) pairs.push([c.name.toLowerCase(), c.name.toLowerCase()]); }); });
+  while (n !== Object.keys(fixed).length) {
+    n = Object.keys(fixed).length;
+    pairs.forEach(function (p) { if (fixed[p[0]] || fixed[p[1]]) fixed[p[0]] = fixed[p[1]] = true; });
+    used.forEach(function (x) {
+      var pk = x.cols.filter(function (c) { return c.pk; });
+      if (pk.length && pk.every(function (c) { return fixed[c.name.toLowerCase()]; })) x.cols.forEach(function (c) { fixed[c.name.toLowerCase()] = true; });
+    });
+  }
+  return items.map(bare).filter(function (c) { return c && !fixed[c]; })[0] || null;
+}
+function renderResult(into, res, sql) {
   into.innerHTML = '';
   if (res.error) {
     return getSchema(curDs()).catch(function () { return []; }).then(function (tables) {
@@ -784,6 +828,10 @@ function renderResult(into, res, extra) {
     var csv = h('button', { class: 'btn ghost sm', type: 'button', text: 'Copy as CSV', onclick: function () { copyText(toCsv(res), csv); } });
     meta.appendChild(csv);
     into.appendChild(meta);
+    if (sql) getSchema(curDs()).then(function (tables) {
+      var c = ungroupedColumn(sql, tables);
+      if (c) meta.appendChild(h('span', { class: 'note-inline', html: 'A MySQL server would refuse this query: <code>' + esc(c) + '</code> is not in GROUP BY or inside COUNT, SUM or similar, so its value comes from any one row.' }));
+    }, function () {});
     into.appendChild(table(res.cols, res.rows));
   } else {
     meta.appendChild(h('span', { class: 'pill', text: 'Done' }));
@@ -1040,7 +1088,7 @@ function viewHome() {
     h('p', { class: 'lede', text: 'Pick a sector, then read a short concept, run real examples and solve exercises against a real database in your browser. Every answer is checked by running it.' })));
   p.appendChild(h('div', { class: 'cta-row' },
     h('a', { class: 'btn primary lg', href: '#' + MODS[0].id, text: 'Start the course' }),
-    h('a', { class: 'btn lg', href: '#playground', text: 'Try the playground' })));
+    h('a', { class: 'btn lg', href: '#playground', text: 'Try the playground' }), h('a', { class: 'hero-help', href: '#about', text: 'How it works' })));
   p.appendChild(h('ol', { class: 'steps', 'aria-label': 'How GageQuery works' },
     h('li', null, h('b', { text: 'Read a short concept' }), h('span', { text: 'Plain-English explanations of what each part of SQL does and when analysts use it.' })),
     h('li', null, h('b', { text: 'Run real examples' }), h('span', { text: 'Edit and run every query against a real database. Nothing you do can break it.' })),
@@ -1166,7 +1214,7 @@ function runCell(item, ds, opts) {
     return cell;
   }
   var ed = makeEditor(item.sql, { onRun: run, label: 'Example SQL editor' });
-  function run() { out.innerHTML = '<p class="muted">Running\u2026</p>'; Engine.req(ds, { cmd: 'run', sql: ed.get(), pre: item.pre }).then(function (r) { if (r.timeout) r.error = 'TIMEOUT'; renderResult(out, r); }); }
+  function run() { runSql(out, ds, ed.get(), item.pre); }
   cell.appendChild(ed.el);
   cell.appendChild(h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: run, text: 'Run' }), h('button', { class: 'btn ghost', type: 'button', onclick: function () { ed.set(item.sql); out.innerHTML = ''; }, text: 'Reset code' }), h('span', { class: 'kbd', text: MOD_KEY + ' + Enter runs' })));
   cell.appendChild(out);
@@ -1296,9 +1344,8 @@ function viewExercise(ex) {
   function run() {
     ed.cm.closeHint();
     if (emptyEditor(ed.get())) return;
-    out.innerHTML = '<p class="muted">Running\u2026</p>';
     markActive();
-    Engine.req(ds, { cmd: 'run', sql: ed.get(), pre: v.pre }).then(function (r) { if (r.timeout) r.error = 'TIMEOUT'; renderResult(out, r); });
+    runSql(out, ds, ed.get(), v.pre);
   }
   function check() {
     ed.cm.closeHint();
@@ -1315,7 +1362,7 @@ function viewExercise(ex) {
       var wasDone = isDone(ex.id), xpBefore = xp(), modWasComplete = modComplete(m);
       if (exState(ex.id) === 'new') setState(ex.id, 'attempted');
       if (r.mine.error) { fb.innerHTML = ''; renderResult(out, r.mine); paintState(); return; }
-      renderResult(out, r.mine);
+      renderResult(out, r.mine, v.verify ? null : learner);
       var cmp = compare(r.mine, r.expected, ex.orderMatters);
       if (cmp.ok && rule) cmp = { ok: false, kind: 'rule', msg: rule };
       fb.innerHTML = '';
@@ -1333,6 +1380,7 @@ function viewExercise(ex) {
           box.appendChild(h('p', { class: 'done-line', text: '\u2713 That completes ' + modName(m) + ': ' + m.title + '.' }));
           if (wantsRating(m)) box.appendChild(ratingCard(m));
         }
+        var note = backupReminder(); if (note) box.appendChild(note);
         var nx = next || (nextMod && nextMod.exercises[0]);
         if (nx) box.appendChild(h('div', { class: 'actions' }, h('a', { class: 'btn primary', href: '#' + (next ? next.id : nextMod.id), text: next ?'Next: ' + exName(next).toLowerCase() + ' \u2192' : 'Next: ' + modName(nextMod) + ' \u2192' })));
         else box.appendChild(h('div', { class: 'actions' }, h('a', { class: 'btn primary', href: '#progress', text: 'See your progress' })));
@@ -1429,7 +1477,7 @@ function viewPlayground() {
   var out = h('div', { class: 'res', 'aria-live': 'polite' });
   var start = S.drafts['playground@' + ds] || ('-- ' + DSETS[ds].name + ': try anything\nSELECT *\nFROM ' + Object.keys(DSETS[ds].rowCounts)[0] + '\nLIMIT 10;');
   var ed = makeEditor(start, { onRun: run, label: 'Playground SQL editor', onChange: function (v) { S.drafts['playground@' + ds] = v; save(); } });
-  function run() { out.innerHTML = '<p class="muted">Running\u2026</p>'; Engine.req(ds, { cmd: 'run', sql: ed.get() }).then(function (r) { if (r.timeout) r.error = 'TIMEOUT'; renderResult(out, r); }); }
+  function run() { runSql(out, ds, ed.get()); }
   var chips = h('div', { class: 'chips' });
   Object.keys(DSETS[ds].rowCounts).forEach(function (t) { chips.appendChild(h('button', { class: 'chip', type: 'button', text: t, onclick: function () { ed.set('SELECT *\nFROM ' + t + '\nLIMIT 10;'); run(); } })); });
   var schemaBox = h('div', { class: 'schema-drawer', hidden: true });
@@ -1712,6 +1760,16 @@ function dataSection(p) {
   p.appendChild(h('div', { class: 'actions' }, clearBtn));
 }
 
+/* After ten solved exercises, say once that progress lives only in this browser and offer the backup file. */
+var BACKUP_MARK = 'gagequery-backup-reminder';
+function backupDone(set) { try { if (set) localStorage.setItem(BACKUP_MARK, '1'); return !!localStorage.getItem(BACKUP_MARK); } catch (e) { return true; } }
+function backupReminder() {
+  var n = ALL_EX.filter(function (e) { return isDone(e.id); }).length;
+  if (n < 10 || backupDone()) return null;
+  backupDone(true);
+  return h('div', { class: 'backup-note' }, h('p', { text: 'You have solved ' + n + ' exercises. Your progress is saved only in this browser, so keep a backup file: you can import it later in Settings, here or on another device.' }),
+    h('button', { class: 'btn sm', type: 'button', text: 'Download progress file', onclick: downloadProgress }));
+}
 /* Progress backup: the same text can be downloaded as a file, copied, or imported back from either. */
 function progressText() { return JSON.stringify({ app: 'gagequery', v: S.v, progress: S.progress, helped: S.helped, hints: S.hints, days: S.days, reviewed: S.reviewed }); }
 function downloadProgress() {
@@ -1719,6 +1777,7 @@ function downloadProgress() {
   var a = h('a', { href: url, download: 'gagequery-progress-' + dayKey(new Date()) + '.json' });
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  backupDone(true);
   toast('Progress file downloaded. Keep it somewhere safe.');
 }
 function importProgress(text) {
@@ -1750,7 +1809,7 @@ function viewAbout() {
    ['Practice arena', 'The arena brings back exercises you have not solved, needed the solution or hints for, or solved more than a week ago. A mixed challenge gives you an exercise you know on a dataset you have not used for it.'],
    ['Privacy', 'Your progress stays in your browser and is never sent anywhere. Optional visit counting (GoatCounter, no cookies) and Google Analytics (cookies) run only if you allow them, and you can change your choice at any time. The full privacy notice is in Settings, under Privacy.'],
    ['Reset', 'Reset code puts the starter back. Reset data restores the original tables if you changed them with INSERT, UPDATE or DELETE. Both can be undone for 10 seconds.'],
-   ['Differences from a MySQL server', 'Division works as in MySQL: 7 / 2 is 3.5, and 100 * a / b keeps its decimals. Some PostgreSQL and SQL Server habits differ, so the model answers sometimes write 100.0, which works everywhere. Error messages and EXPLAIN output are worded differently from MySQL\u2019s. WITH ROLLUP, UPDATE with JOIN, DELETE with LIMIT and ALTER TABLE ... MODIFY need a MySQL server; the editor tells you when you use one. Lengths such as VARCHAR(20) are not enforced. A real server also rejects a column in SELECT that is neither in GROUP BY nor inside COUNT, SUM or similar.']].forEach(function (s) { p.appendChild(h('h2', { text: s[0] })); p.appendChild(h('p', { text: s[1] })); });
+   ['Differences from a MySQL server', 'Division works as in MySQL: 7 / 2 is 3.5, and 100 * a / b keeps its decimals. Some PostgreSQL and SQL Server habits differ, so the model answers sometimes write 100.0, which works everywhere. Error messages and EXPLAIN output are worded differently from MySQL\u2019s. WITH ROLLUP, UPDATE with JOIN, DELETE with LIMIT and ALTER TABLE ... MODIFY need a MySQL server; the editor tells you when you use one. Lengths such as VARCHAR(20) are not enforced. A real server also refuses a column in SELECT that is neither in GROUP BY nor inside COUNT, SUM or similar; GageQuery runs it but adds a note.']].forEach(function (s) { p.appendChild(h('h2', { text: s[0] })); p.appendChild(h('p', { text: s[1] })); });
   p.appendChild(h('h2', { text: 'Keyboard shortcuts' }));
   var t = h('table', { class: 'grid plain' }); var tb = h('tbody');
   [['Run', MOD_KEY + ' + Enter'], ['Check answer', MOD_KEY + ' + Shift + Enter'], ['Next hint', 'Alt + H'], ['Format SQL', 'Shift + Alt + F'], ['Autocomplete', 'Ctrl + Space'], ['Search', MOD_KEY + ' + K'], ['Leave the editor', 'Esc, then Tab']].forEach(function (r) { tb.appendChild(h('tr', null, h('td', { text: r[0] }), h('td', null, h('code', { text: r[1] })))); });

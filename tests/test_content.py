@@ -128,7 +128,7 @@ def test_text_comparisons_ignore_case_like_mysql(ds):
             if re.match(r'(VAR)?CHAR|TEXT', col[1], re.I) and not re.search(r'\b%s\s+\w+(\s*\(\s*\d+\s*\))?\s+COLLATE\s+NOCASE' % re.escape(col[0]), sql, re.I):
                 loose.append('%s.%s' % (name, col[0]))
     # digits, dates and money-as-text in the sign-up tables: case never matters there
-    allowed = {'phone', 'signup_date', 'sku', 'diagnosis_code', 'first_order_value', 'membership_fee', 'pledge_amount', 'amount_requested', 'deposit_paid'}
+    allowed = {'phone', 'signup_date', 'sku', 'first_order_value', 'membership_fee', 'pledge_amount', 'amount_requested', 'deposit_paid'}
     assert [x for x in loose if x.split('.')[1] not in allowed] == [], ds
 
 

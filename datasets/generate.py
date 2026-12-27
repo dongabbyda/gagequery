@@ -615,7 +615,7 @@ CREATE TABLE patients (patient_id INT PRIMARY KEY, first_name {T}, last_name {T}
 CREATE TABLE appointments (appointment_id INT PRIMARY KEY, patient_id INT REFERENCES patients(patient_id), doctor_id INT REFERENCES doctors(doctor_id),
   scheduled_at DATETIME, status {T}, wait_minutes INT);
 CREATE TABLE diagnoses (diagnosis_code VARCHAR(5) COLLATE NOCASE PRIMARY KEY, description {T}, category {T});
-CREATE TABLE appointment_diagnoses (appointment_id INT REFERENCES appointments(appointment_id), diagnosis_code VARCHAR(5) REFERENCES diagnoses(diagnosis_code),
+CREATE TABLE appointment_diagnoses (appointment_id INT REFERENCES appointments(appointment_id), diagnosis_code VARCHAR(5) COLLATE NOCASE REFERENCES diagnoses(diagnosis_code),
   PRIMARY KEY (appointment_id, diagnosis_code));
 CREATE TABLE prescriptions (prescription_id INT PRIMARY KEY, appointment_id INT REFERENCES appointments(appointment_id), drug_name {T}, days_supplied INT, cost DECIMAL(8,2));
 '''
