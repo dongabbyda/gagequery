@@ -559,19 +559,28 @@ function getSchema(ds) {
 var CLAUSES = ['SELECT', 'FROM', 'LEFT JOIN', 'RIGHT JOIN', 'INNER JOIN', 'JOIN', 'WHERE', 'GROUP BY', 'HAVING', 'ORDER BY', 'LIMIT', 'UNION ALL', 'UNION'];
 var KW = 'select from where and or not in is null like between as on join inner left right full outer cross group by order having limit offset distinct union all case when then else end exists with recursive over partition rows asc desc insert into values update set delete create table view index drop alter add constraint check primary key foreign references default unique if count sum avg min max round concat coalesce'.split(' ');
 function formatSql(sql) {
-  var parts = [], re = /('(?:[^']|'')*'|--[^\n]*|\s+|[A-Za-z_][A-Za-z_0-9]*|[^\sA-Za-z_'])/g, m;
-  while ((m = re.exec(sql))) parts.push(m[1]);
-  var out = '', i, tok;
-  for (i = 0; i < parts.length; i++) {
-    tok = parts[i];
-    if (/^\s+$/.test(tok)) { out += ' '; continue; }
-    if (/^[A-Za-z_]/.test(tok) && KW.indexOf(tok.toLowerCase()) >= 0) tok = tok.toUpperCase();
-    out += tok;
+  /* Quoted text and comments are set aside first and put back untouched, so Format never changes what a query means. */
+  var keep = [], out = '', between = 0, lastComment = false, code = false, prev = '\n', m, tok;
+  var re = /(--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\s+|[A-Za-z_]\w*|[\s\S])/g;
+  function hold(t) { keep.push(t); return '\u0001' + (keep.length - 1) + '\u0002'; }
+  while ((m = re.exec(String(sql).replace(/[\u0001\u0002]/g, '')))) {
+    tok = m[1];
+    if (/^\s+$/.test(tok)) { out += ' '; prev = tok; continue; }
+    if (/^(--|#)/.test(tok)) { out = out.replace(/ +$/, '') + (/\n/.test(prev) ? '\n' : ' ') + hold(tok.replace(/\s+$/, '')) + '\n'; lastComment = true; prev = '\n'; continue; }
+    if (/^\/\*[\s\S]/.test(tok)) { out += hold(tok); prev = tok; continue; }
+    if (/^['"`]./.test(tok)) tok = hold(tok);
+    else if (/^[A-Za-z_]/.test(tok)) {
+      if (KW.indexOf(tok.toLowerCase()) >= 0) tok = tok.toUpperCase();
+      if (/^BETWEEN$/i.test(tok)) between++;
+      else if (between && /^AND$/i.test(tok)) { between--; tok = hold('AND'); }   // the AND of BETWEEN stays on its line
+    }
+    out += tok; prev = tok; code = true; lastComment = false;
   }
-  out = out.replace(/ +/g, ' ').replace(/ ?, ?/g, ', ').trim();
+  out = out.replace(/ +/g, ' ').replace(/ ?, ?/g, ', ').replace(/ *\n */g, '\n');
   out = out.replace(/\s+(FROM|WHERE|GROUP BY|HAVING|ORDER BY|LIMIT|(?:LEFT |RIGHT |INNER |FULL )?(?:OUTER )?JOIN|UNION(?: ALL)?)\b/g, '\n$1');
-  out = out.replace(/\s+(AND|OR)\s+/g, '\n  $1 ').replace(/;\s*/g, ';\n');
-  return out.trim() + (/;$/.test(out.trim()) ? '' : ';');
+  out = out.replace(/\s+(AND|OR)\s+/g, '\n  $1 ').replace(/;\s*/g, ';\n').replace(/\n+/g, '\n').trim();
+  if (code && !/;(\s*\u0001\d+\u0002)*$/.test(out)) out += lastComment ? '\n;' : ';';
+  return out.replace(/\u0001(\d+)\u0002/g, function (a, n) { return keep[+n]; });
 }
 function tablesIn(sql) { var t = [], re = /\b(?:FROM|JOIN)\s+([A-Za-z_]\w*)/gi, m; while ((m = re.exec(sql))) if (t.indexOf(m[1]) < 0) t.push(m[1]); return t; }
 function skeleton(sql) {
