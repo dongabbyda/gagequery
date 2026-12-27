@@ -101,7 +101,46 @@ function migrate(old) {
     S.v = 2;
   }
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+/* Two tabs share one saved copy. Before writing, take in whatever another tab saved since this one last looked:
+   an entry this tab has not touched follows the other tab (deletions too, so a reset is not undone); if both changed it, keep the better one. */
+var MAPS = ['progress', 'helped', 'hints', 'drafts', 'days', 'reviewed'], lastRaw = null;
+try { lastRaw = localStorage.getItem(KEY); } catch (e) {}
+function parseState(raw) { try { var d = JSON.parse(raw); return d && typeof d === 'object' ? cleanState(d) : null; } catch (e) { return null; } }
+function mergeSaved(raw) {
+  if (!raw || raw === lastRaw) return false;
+  var theirs = parseState(raw), base = lastRaw && parseState(lastRaw) || {}, rank = { attempted: 1, helped: 2, solved: 3 };
+  if (!theirs) return false;
+  function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  MAPS.forEach(function (name) {
+    var b = base[name] || {}, t = theirs[name], mine = S[name], out = {};
+    Object.keys(Object.assign({}, t, mine)).forEach(function (k) {
+      var x = hasOwn(mine, k) ? mine[k] : undefined, y = hasOwn(t, k) ? t[k] : undefined, z = hasOwn(b, k) ? b[k] : undefined, v = x;
+      if (same(x, z)) v = y;                                    // untouched here
+      else if (y !== undefined && x !== undefined && !same(y, z)) {   // changed in both tabs
+        if (name === 'progress') v = rank[y.state] > rank[x.state] ? y : x;
+        else if (name === 'days') v = x + y - (z || 0);
+        else if (name === 'hints' || name === 'reviewed') v = Math.max(x, y);
+      }
+      if (v !== undefined) out[k] = v;
+    });
+    S[name] = out;
+  });
+  lastRaw = raw;
+  return true;
+}
+function save() {
+  try {
+    mergeSaved(localStorage.getItem(KEY));
+    var raw = JSON.stringify(S);
+    localStorage.setItem(KEY, raw);
+    lastRaw = raw;
+  } catch (e) {}
+}
+function otherTabSaved(ev) {
+  if (ev.key !== KEY || !mergeSaved(ev.newValue)) return;
+  paintRail();
+  if (/^(home|learn|progress|practice)$/.test(currentRoute())) route(true);   // never redraw a page with an editor
+}
 /* Streaks follow the learner's real calendar; the datasets' fixed "today" (2025-12-31) is only for query answers. */
 function dayKey(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
 function markActive() { var d = dayKey(new Date()); S.days[d] = (S.days[d] || 0) + 1; save(); }
@@ -1822,6 +1861,7 @@ function boot() {
     if (id === null) return;
     ev.preventDefault(); navigate(id);
   });
+  window.addEventListener('storage', otherTabSaved);
   document.addEventListener('keydown', function (e) {
     if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); openPalette(); }
     else if (currentPage && currentPage.__keys) currentPage.__keys(e);
