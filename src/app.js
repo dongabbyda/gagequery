@@ -1177,6 +1177,12 @@ function runCell(item, ds, opts) {
 
 /* ---------------------------------------------------------------- exercise workspace */
 function emptyResult() { return h('p', { class: 'res-empty', text: 'Your result appears here. Run to preview it; when it looks right, press Check answer.' }); }
+/* Is there an ORDER BY on the final query itself, not inside OVER (...) or a subquery? */
+function sortsResult(sql) {
+  var t = sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\//g, ' ').replace(/[\s;]+$/, ''), was;
+  do { was = t; t = t.replace(/\([^()]*\)/g, ' '); } while (t !== was);
+  return /\bORDER\s+BY\b/i.test(t.split(';').pop());
+}
 function nRows(n) { return n + (n === 1 ? ' row' : ' rows'); }
 function viewExercise(ex) {
   var m = ex.mod, ds = curDs(), v = ex.v[ds];
@@ -1186,7 +1192,7 @@ function viewExercise(ex) {
   var ws = h('div', { class: 'workspace' });
   /* task panel */
   var task = h('section', { class: 'task', 'aria-label': 'Task' });
-  task.appendChild(h('div', { class: 'ex-top' }, h('b', { text: modLbl + ' \u00b7 ' + exWord + ex.n }), badge(ex.level), h('span', { class: 'xp-tag', text: XP[ex.level] + ' XP' }), h('span', { class: 'sp' }), stateChip(ex.id)));
+  task.appendChild(h('div', { class: 'ex-top' }, h('h1', { text: modLbl + ' \u00b7 ' + exWord + ex.n }), badge(ex.level), h('span', { class: 'xp-tag', text: XP[ex.level] + ' XP' }), h('span', { class: 'sp' }), stateChip(ex.id)));
   task.appendChild(h('p', { class: 'story', text: v.story }));
   task.appendChild(h('p', { class: 'task-text', html: md(v.task) }));
   var ret = h('div', { class: 'returns' });
@@ -1252,12 +1258,13 @@ function viewExercise(ex) {
   var hintLevel = (S.hints[ex.id + '@' + ds] || 0);
   var hintBtn = h('button', { class: 'btn', type: 'button', onclick: nextHint });
   function paintHintBtn() { hintBtn.textContent = hintLevel >= 3 ? 'All hints shown' : 'Hint ' + (hintLevel + 1) + '/3'; hintBtn.disabled = hintLevel >= 3; }
-  function hintText(n) { return n === 1 ? hint1(ex, ds) : n === 2 ? ex.hint2 : null; }
+  /* where to look, then the outline with blanks, then the technique in words */
+  function hintText(n) { return n === 1 ? hint1(ex, ds) : ex.hint2; }
   function paintHints() {
     hintsBox.innerHTML = '';
     for (var i = 1; i <= hintLevel; i++) {
       var b = h('div', { class: 'hint' }, h('span', { class: 'lbl', text: 'Hint ' + i }));
-      if (i < 3) b.appendChild(h('p', { html: md(hintText(i)) }));
+      if (i !== 2) b.appendChild(h('p', { html: md(hintText(i)) }));
       else b.appendChild(h('pre', { class: 'skeleton', text: skeleton(v.sql) }));
       hintsBox.appendChild(b);
     }
@@ -1319,6 +1326,7 @@ function viewExercise(ex) {
         var gained = xp() - xpBefore;
         var box = h('div', { class: 'fb ok', role: 'status' }, h('p', { class: 'fb-title', text: (v.verify ? 'Correct. The data after your SQL matches the model answer.' : 'Correct. Your ' + r.mine.total + (r.mine.total === 1 ? ' row matches' : ' rows match') + ' the answer exactly.') + (gained ? ' +' + gained + ' XP' : wasDone ? ' Reviewed.' : '') }));
         if (cmp.namesDiffer && !v.verify) box.appendChild(h('p', { text: 'Your column names differ from the suggested ones (' + v.cols.join(', ') + '). The values are right; matching names makes reports easier to share.' }));
+        if (ex.orderMatters && !v.verify && r.mine.total > 1 && !sortsResult(learner)) box.appendChild(h('p', { class: 'tip', html: 'Your rows came out in the right order this time, but only <code>ORDER BY</code> guarantees it.' }));
         box.appendChild(h('p', { html: md(ex.explain) }));
         if (st === 'helped') box.appendChild(h('p', { class: 'muted sm', text: 'Marked as solved with help because the solution was shown. It earns half the XP.' }));
         if (!modWasComplete && modComplete(m)) {
@@ -1735,7 +1743,7 @@ function viewAbout() {
    ['MySQL syntax on a browser engine', 'The course teaches MySQL syntax. The engine underneath is SQLite with a compatibility layer for MySQL. Dates: CURDATE, NOW, DATE_ADD, DATE_SUB, INTERVAL, DATEDIFF, TIMESTAMPDIFF, DATE_FORMAT, STR_TO_DATE, EXTRACT, LAST_DAY, YEAR, QUARTER, MONTH, WEEK, DAY, DAYNAME, MONTHNAME, DAYOFWEEK. Text: CONCAT, CONCAT_WS, GROUP_CONCAT with SEPARATOR, SUBSTRING_INDEX, LEFT, RIGHT, LPAD, RPAD, LOCATE, CHAR_LENGTH, REGEXP. Numbers: MySQL-style ROUND, TRUNCATE, FORMAT, MOD, DIV, GREATEST, LEAST. Statements: START TRANSACTION, INSERT IGNORE, ON DUPLICATE KEY UPDATE, AUTO_INCREMENT, CAST(... AS SIGNED), EXPLAIN, SHOW TABLES, SHOW INDEX, SHOW CREATE TABLE and DESCRIBE.'],
    ['Today is always 31 December 2025', 'CURDATE(), CURRENT_DATE and NOW() return 2025-12-31, the last day in the datasets, so that answers stay the same whenever you study.'],
    ['How answers are checked', 'Check answer runs your query and the model answer on two fresh copies of the data, then compares the rows. Any correct query passes, however you write it. Column names do not have to match; values and, where the task asks, order do. Numbers match to within 0.005.'],
-   ['Hints and solutions', 'Each exercise has three hints that go from where to look, to the concept, to a skeleton with blanks. Showing the solution marks the exercise as solved with help, which earns half the points.'],
+   ['Hints and solutions', 'Each exercise has three hints: where to look, then an outline of the query with blanks, then how to fill it in. Showing the solution marks the exercise as solved with help, which earns half the points.'],
    ['Expected output', 'Show expected output runs the model answer on a fresh copy of the data and shows what a correct answer returns. Use it when you are unsure of the shape of the answer. It costs no XP.'],
    ['Feedback that names the mistake', 'When an answer is wrong, the checker lists what already matches (columns, row count, each column’s values, order) and points at the most likely cause, such as a missing GROUP BY, a JOIN without ON, or an INNER JOIN that should be a LEFT JOIN.'],
    ['XP, levels, streaks and badges', 'Easy exercises earn 50 XP, Medium 100 and Hard 200, or half if you used the solution. Days you run or check a query count towards your streak. Everything is worked out from the progress saved in this browser.'],
@@ -1753,17 +1761,37 @@ function viewAbout() {
 /* ================================================================ palette */
 function openPalette() {
   var dlg = $('#palette'); dlg.hidden = false;
-  var input = $('#pal-input'), list = $('#pal-list'); input.value = ''; render(); input.focus();
-  var items = [['Home', 'home'], ['Course map', 'learn'], ['Datasets', 'datasets'], ['Practice arena', 'practice'], ['Playground', 'playground'], ['My progress', 'progress'], ['Settings', 'settings'], ['Feedback', 'feedback'], ['Privacy', 'privacy'], ['How it works', 'about']];
-  MODS.forEach(function (m) { items.push(['Module ' + m.number + ': ' + m.title, m.id]); m.exercises.forEach(function (e) { items.push(['M' + m.number + ' Exercise ' + e.n + ' (' + e.level + '): ' + e.v[curDs()].task.slice(0, 70), e.id]); }); });
-  ORDER.forEach(function (d) { items.push(['Use dataset: ' + dsLabel(d), 'ds:' + d]); });
+  var input = $('#pal-input'), list = $('#pal-list'); input.value = ''; input.focus();
+  /* each item: label, where it goes, extra words to search, how much a hit matters (pages and modules first) */
+  var items = [['Home', 'home'], ['Course map', 'learn'], ['Datasets', 'datasets', 'tables data'], ['Practice arena', 'practice', 'review'], ['Playground', 'playground', 'editor'], ['My progress', 'progress', 'badges streak xp'],
+    ['Settings', 'settings', 'theme dark light reset download import'], ['Feedback', 'feedback', 'contact email'], ['Privacy', 'privacy', 'cookies'], ['How it works', 'about', 'help shortcuts functions']].map(function (x) { return [x[0], x[1], x[2] || '', 3]; });
+  MODS.forEach(function (m) {
+    items.push(['Module ' + m.number + ': ' + m.title, m.id, '', 3]);
+    m.concepts.forEach(function (c) { items.push([c.term.replace(/`/g, '') + ' \u00b7 concept in Module ' + m.number, m.id + '-concepts', c.what + ' ' + (c.whenWhy || ''), 2]); });
+    m.examples.forEach(function (e) { items.push([e.title.replace(/`/g, '') + ' \u00b7 example in Module ' + m.number, m.id + '-examples', e.explanation, 1]); });
+    m.exercises.forEach(function (e) { items.push(['M' + m.number + ' Exercise ' + e.n + ' (' + e.level + '): ' + e.v[curDs()].task.replace(/`/g, '').slice(0, 70), e.id, e.concepts.join(' ') + ' ' + e.v[curDs()].task + ' ' + e.v[curDs()].story, 1]); });
+  });
+  ORDER.forEach(function (d) { items.push(['Use dataset: ' + dsLabel(d), 'ds:' + d, '', 2]); });
   var sel = 0, shown = [];
+  /* every word must appear; a hit in the label counts for more than one in the text */
+  function find(q) {
+    var words = q.split(/\s+/);
+    return items.map(function (it, i) {
+      var label = it[0].toLowerCase(), all = label + ' ' + it[2].toLowerCase(), sc = 0;
+      if (!words.every(function (w) { return all.indexOf(w) >= 0; })) return null;
+      words.forEach(function (w) { if (label.indexOf(w) >= 0) sc += 4; });
+      if (label.indexOf(q) >= 0) sc += 4;
+      return { it: it, sc: sc + it[3], i: i };
+    }).filter(Boolean).sort(function (a, b) { return b.sc - a.sc || a.i - b.i; }).map(function (x) { return x.it; });
+  }
   function render() {
     var q = input.value.toLowerCase().trim();
-    shown = (items || []).filter(function (it) { return !q || it[0].toLowerCase().indexOf(q) >= 0; }).slice(0, 12);
+    shown = (q ? find(q) : items.filter(function (it) { return it[3] === 3; })).slice(0, 12);
     list.innerHTML = ''; sel = Math.min(sel, Math.max(0, shown.length - 1));
     shown.forEach(function (it, i) { list.appendChild(h('li', { role: 'option', 'aria-selected': i === sel ? 'true' : 'false', onclick: function () { go(it); } }, it[0])); });
+    if (!shown.length) list.appendChild(h('li', { class: 'pal-none', role: 'status', text: 'No results for \u201c' + input.value.trim() + '\u201d. Try a shorter word, such as join.' }));
   }
+  render();
   function go(it) { close(); if (it[1].indexOf('ds:') === 0) setDs(it[1].slice(3)); else navigate(it[1]); }
   function close() { dlg.hidden = true; input.oninput = null; input.onkeydown = null; }
   input.oninput = function () { sel = 0; render(); };
@@ -1833,7 +1861,7 @@ function route(keepScroll) {
   markRail();
   closeRail();
   window.scrollTo(0, keepScroll === true ? y : 0);
-  var h1 = pg.querySelector('h1'); document.title = (h1 ? h1.textContent + ' \u00b7 ' : '') + 'GageQuery';
+  var h1 = pg.querySelector('h1'); document.title = (h1 ? h1.textContent + ' \u00b7 ' : '') + (EX_BY_ID[r] ? SHORT[EX_BY_ID[r].mod.id] + ' \u00b7 ' : '') + 'GageQuery';
   var counted = EX_BY_ID[r] || (/^(m\d\d)(-(concepts|examples|exercises))?$/.test(r) && MOD_BY_ID[r.slice(0, 3)]) || /^(home|learn|playground|datasets|progress|practice|settings|about|privacy|feedback)$/.test(r) ? r : 'home';
   if (r !== 'notfound') { Analytics.page(counted, document.title); GA.page(counted, document.title); }
 }

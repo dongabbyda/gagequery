@@ -973,3 +973,38 @@ def test_editor_messages_for_common_slips(app):
     assert 'You have 1 row;' in click('SELECT 1, 2', 'Check answer')
     assert 'has been dropped' in click('DROP TABLE products; SELECT * FROM products', 'Check answer')
     app.page.click('.reset-wrap > button'); app.page.click('.task-text'); assert not app.page.locator('.reset-wrap .menu').is_visible()
+
+
+def test_search_finds_topics_and_says_when_nothing_matches(app):
+    def search(q):
+        app.page.keyboard.press('Control+k'); app.page.fill('#pal-input', q)
+        got = app.page.locator('#pal-list li').all_inner_texts(); app.page.keyboard.press('Escape'); return got
+    assert search('join')[0].startswith('Module 5')
+    assert any('LEFT JOIN' in x for x in search('left join')) and len(search('join left')) >= 2, 'words match in any order'
+    assert len(search('duplicates')) >= 2 and len(search('')) == 12
+    assert search('zzz') == ['No results for “zzz”. Try a shorter word, such as join.']
+    app.page.keyboard.press('Control+k'); app.page.fill('#pal-input', 'zzz'); app.page.keyboard.press('Enter')
+    assert app.page.locator('#palette').is_visible(), 'Enter on no results does nothing'
+
+
+def test_hints_go_from_outline_to_technique(app):
+    app.open_exercise('m00-e01', 'sales')
+    for _ in range(3): app.page.click(".action-bar button:has-text('Hint')")
+    hints = app.page.locator('.hint').all_inner_texts()
+    assert '___' in hints[1] and '___' not in hints[2] and 'COUNT(*)' in hints[2]
+
+
+def test_exercise_pages_have_a_heading_and_their_own_title(app):
+    app.open_exercise('m03-e01', 'sales')
+    assert app.page.inner_text('main h1') == 'Module 4 · Exercise 1' and app.page.title() == 'Module 4 · Exercise 1 · Summarising data · GageQuery'
+
+
+def test_correct_answer_without_order_by_gets_a_warning(app, solution):
+    app.open_exercise('m03-e01', 'sales')
+    sql = solution('m03', 1, 'sales')
+    unsorted = sql.split('ORDER BY')[0]
+    assert 'only ORDER BY guarantees it' not in app.check(sql)[1]
+    state, text = app.check(unsorted)
+    assert state == 'ok' and 'only ORDER BY guarantees it' in text
+    sub = 'SELECT * FROM (' + sql.rstrip('; \n') + ') t'
+    assert 'only ORDER BY guarantees it' in app.check(sub)[1], 'a sort inside a subquery does not count'
