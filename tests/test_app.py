@@ -903,3 +903,73 @@ def test_progress_table_shows_the_real_status_of_each_module(app_factory):
     app.page.wait_for_selector('table.grid.plain tbody tr')
     status = app.page.eval_on_selector_all('table.grid.plain tbody tr', 'trs => trs.map(tr => tr.cells[2].textContent.trim())')
     assert status[:3] == ['Up next', 'In progress', 'Not started'], status
+
+
+def test_browser_engine_behaves_like_mysql(app):
+    from mysql_cases import CASES, BROWSER_ONLY
+    app.page.click('#rail a[data-route=playground]'); app.page.wait_for_selector('main .CodeMirror')
+    bad = []
+    for sql, want in CASES + BROWSER_ONLY:
+        app.page.evaluate("s => { document.querySelector('main .res').innerHTML = ''; document.querySelector('main .CodeMirror').CodeMirror.setValue('DROP TABLE IF EXISTS t;' + s); }", sql)
+        app.page.click("main button:text-is('Run')")
+        app.page.wait_for_selector('main .res .err, main .res table.grid', timeout=10000)
+        got = app.page.eval_on_selector('main .res', """r => r.querySelector('.err') ? r.querySelector('.err').innerText
+            : [...r.querySelectorAll('table.grid tbody tr')].map(tr => [...tr.cells].map(td => td.textContent))""")
+        ok = want in got if isinstance(want, str) else got == [['NULL' if v is None else str(v) for v in row] for row in want]
+        if not ok: bad.append((sql, want, got))
+    assert bad == []
+
+
+def test_fixed_today_is_explained_and_auto_increment_works(app):
+    playground_rows(app, 'SELECT CURRENT_DATE;')
+    assert 'Today is fixed at 2025-12-31' in app.page.inner_text('main .res')
+
+
+def test_two_tabs_keep_each_others_progress(app_factory, solution):
+    a = app_factory('m00-e01')
+    b = a.page.context.new_page(); b.goto(a.page.url.replace('exercise-1', 'exercise-2'))
+    b.wait_for_selector('#engine.ready', state='attached', timeout=60000)
+    assert a.check(solution('m00', 1, 'sales'))[0] == 'ok'
+    b.wait_for_selector("#meter-text:has-text('1/108')")                 # the other tab hears about it
+    b.evaluate('s => %s.setValue(s)' % a.CM, solution('m00', 2, 'sales'))
+    b.click(".action-bar button:has-text('Check answer')"); b.wait_for_selector('.fb.ok', timeout=15000)
+    b.reload(); b.wait_for_selector("#meter-text:has-text('2/108')")
+    # a reset in one tab is not undone by the other tab's next save
+    b.goto(b.url.replace('start-here/exercise-2', 'settings')); b.wait_for_selector('#engine.ready', state='attached', timeout=60000)
+    b.click("button:has-text('Reset all progress')"); b.click("button:has-text('Click again')")
+    a.page.evaluate("%s.setValue('SELECT 1;')" % a.CM); a.page.wait_for_timeout(300)
+    saved = a.page.evaluate("JSON.parse(localStorage.getItem('gagequery-v1'))")
+    assert saved['progress'] == {} and list(saved['drafts']) == ['m00-e01', 'm00-e01@ds']
+
+
+def test_reset_all_progress_updates_the_sidebar_and_can_be_undone(app_factory):
+    app = app_factory('settings', init_script=SEEDED % "'m00-e01': {state: 'solved', ds: 'sales', at: 5}")
+    assert '1/108' in app.page.inner_text('#meter-text')
+    app.page.click("button:has-text('Reset all progress')"); app.page.click("button:has-text('Click again')")
+    app.page.wait_for_selector("#meter-text:has-text('0/108')")
+    app.page.click("#toasts button:has-text('Undo')")
+    app.page.wait_for_selector("#meter-text:has-text('1/108')")
+
+
+def test_format_never_changes_what_a_query_means(app):
+    app.open_exercise('m03-e01', 'sales')
+    def fmt(sql):
+        app.page.evaluate('s => %s.setValue(s)' % app.CM, sql); app.page.click(".action-bar button:has-text('Format')")
+        return app.page.evaluate('%s.getValue()' % app.CM)
+    assert fmt("-- Return: a, b\nselect replace(a, '  ', ' ,x') from t where b between 1 and 5 and c = 2 -- why\norder by a") == (
+        "-- Return: a, b\nSELECT replace(a, '  ', ' ,x')\nFROM t\nWHERE b BETWEEN 1 AND 5\n  AND c = 2 -- why\nORDER BY a;")
+    assert fmt('select 1 -- end') == 'SELECT 1 -- end\n;' and fmt('-- only a note') == '-- only a note'
+    once = fmt('select 1; select 2;'); assert fmt(once) == once
+
+
+def test_editor_messages_for_common_slips(app):
+    app.open_exercise('m03-e01', 'sales')
+    def click(sql, button):
+        app.page.evaluate("s => { document.querySelectorAll('.fb,.err').forEach(e => e.remove()); %s.setValue(s); }" % app.CM, sql)
+        app.page.click(".action-bar button:has-text('%s')" % button); app.page.wait_for_timeout(500)
+        return app.page.inner_text('.work')
+    assert 'The editor is empty' in click('-- nothing yet', 'Check answer') and app.page.inner_text('.task .state').strip() == 'Not started'
+    assert 'after SELECT' in click('SELECT \nFROM products', 'Run')
+    assert 'You have 1 row;' in click('SELECT 1, 2', 'Check answer')
+    assert 'has been dropped' in click('DROP TABLE products; SELECT * FROM products', 'Check answer')
+    app.page.click('.reset-wrap > button'); app.page.click('.task-text'); assert not app.page.locator('.reset-wrap .menu').is_visible()

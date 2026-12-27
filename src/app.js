@@ -625,6 +625,7 @@ function lev(a, b) { a = a.toLowerCase(); b = b.toLowerCase(); var d = []; for (
 function friendly(msg, tables, sql) {
   var m, cols = [], names = (tables || []).map(function (t) { return t.name; });
   (tables || []).forEach(function (t) { t.cols.forEach(function (c) { cols.push({ col: c.name, table: t.name }); }); });
+  if (/\bGageQuery\b/.test(msg)) return esc(msg);          // already written for the learner by the engine
   if (msg === 'TIMEOUT') return 'This query was still running after 3 seconds, so it was stopped. Check that every JOIN has an ON clause and that a recursive query has a stopping condition.';
   if ((m = /no such column: ([\w.]+)/.exec(msg))) {
     var name = m[1].split('.').pop(), best = null, bd = 99;
@@ -770,7 +771,7 @@ function renderResult(into, res, extra) {
     return getSchema(curDs()).catch(function () { return []; }).then(function (tables) {
       var box = h('div', { class: 'err', role: 'alert' });
       box.appendChild(h('p', { class: 'err-main', html: friendly(res.error, tables, res.failed) }));
-      if (res.error !== 'TIMEOUT') box.appendChild(h('p', { class: 'err-raw', text: 'Engine message' + (res.count > 1 ? ' (statement ' + res.stmt + ' of ' + res.count + ')' : '') + ': ' + res.error }));
+      if (res.error !== 'TIMEOUT' && !/\bGageQuery\b/.test(res.error)) box.appendChild(h('p', { class: 'err-raw', text: 'Engine message' + (res.count > 1 ? ' (statement ' + res.stmt + ' of ' + res.count + ')' : '') + ': ' + res.error }));
       into.appendChild(box);
     });
   }
@@ -1280,21 +1281,21 @@ function viewExercise(ex) {
     paintState();
   }
   function paintState() { var c = task.querySelector('.state'); if (c) c.replaceWith(stateChip(ex.id)); }
-  function emptyEditor() {
-    if (ed.get().replace(/--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\//g, '').replace(/[\s;]+/g, '')) return false;
+  function emptyEditor(sql) {
+    if (sql.replace(/--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\//g, '').replace(/[\s;]+/g, '')) return false;
     fb.innerHTML = ''; out.innerHTML = ''; out.appendChild(h('p', { class: 'res-empty', text: 'The editor is empty. Write your query first, then run or check it.' }));
     return true;
   }
   function run() {
     ed.cm.closeHint();
-    if (emptyEditor()) return;
+    if (emptyEditor(ed.get())) return;
     out.innerHTML = '<p class="muted">Running\u2026</p>';
     markActive();
     Engine.req(ds, { cmd: 'run', sql: ed.get(), pre: v.pre }).then(function (r) { if (r.timeout) r.error = 'TIMEOUT'; renderResult(out, r); });
   }
   function check() {
     ed.cm.closeHint();
-    if (!ed.all().trim() || emptyEditor()) { emptyEditor(); return; }
+    if (emptyEditor(ed.all())) return;
     fb.innerHTML = '<p class="muted">Checking on fresh copies of the data\u2026</p>';
     var learner = ed.all();
     var bare = learner.replace(/--[^\n]*/g, '');
@@ -1731,7 +1732,8 @@ function viewAbout() {
   p.appendChild(h('div', { class: 'eyebrow', text: 'How it works' }));
   p.appendChild(h('h1', { text: 'Real SQL, checked by result' }));
   [['Every query runs for real', 'GageQuery holds a private copy of each dataset and runs your SQL in your browser, inside a background worker. Nothing is sent anywhere and nothing needs installing.'],
-   ['MySQL syntax on a browser engine', 'The course teaches MySQL syntax. The engine underneath is SQLite with a compatibility layer that adds CONCAT, CONCAT_WS, DATE_FORMAT, YEAR, MONTH, DAY, QUARTER, DAYNAME, MONTHNAME, DATEDIFF, LEFT, RIGHT, LOCATE, LPAD and MySQL-style ROUND, and accepts START TRANSACTION, CAST(... AS SIGNED), EXPLAIN, SHOW TABLES and DESCRIBE.'],
+   ['MySQL syntax on a browser engine', 'The course teaches MySQL syntax. The engine underneath is SQLite with a compatibility layer for MySQL. Dates: CURDATE, NOW, DATE_ADD, DATE_SUB, INTERVAL, DATEDIFF, TIMESTAMPDIFF, DATE_FORMAT, STR_TO_DATE, EXTRACT, LAST_DAY, YEAR, QUARTER, MONTH, WEEK, DAY, DAYNAME, MONTHNAME, DAYOFWEEK. Text: CONCAT, CONCAT_WS, GROUP_CONCAT with SEPARATOR, SUBSTRING_INDEX, LEFT, RIGHT, LPAD, RPAD, LOCATE, CHAR_LENGTH, REGEXP. Numbers: MySQL-style ROUND, TRUNCATE, FORMAT, MOD, DIV, GREATEST, LEAST. Statements: START TRANSACTION, INSERT IGNORE, ON DUPLICATE KEY UPDATE, AUTO_INCREMENT, CAST(... AS SIGNED), EXPLAIN, SHOW TABLES, SHOW INDEX, SHOW CREATE TABLE and DESCRIBE.'],
+   ['Today is always 31 December 2025', 'CURDATE(), CURRENT_DATE and NOW() return 2025-12-31, the last day in the datasets, so that answers stay the same whenever you study.'],
    ['How answers are checked', 'Check answer runs your query and the model answer on two fresh copies of the data, then compares the rows. Any correct query passes, however you write it. Column names do not have to match; values and, where the task asks, order do. Numbers match to within 0.005.'],
    ['Hints and solutions', 'Each exercise has three hints that go from where to look, to the concept, to a skeleton with blanks. Showing the solution marks the exercise as solved with help, which earns half the points.'],
    ['Expected output', 'Show expected output runs the model answer on a fresh copy of the data and shows what a correct answer returns. Use it when you are unsure of the shape of the answer. It costs no XP.'],
@@ -1740,7 +1742,7 @@ function viewAbout() {
    ['Practice arena', 'The arena brings back exercises you have not solved, needed the solution or hints for, or solved more than a week ago. A mixed challenge gives you an exercise you know on a dataset you have not used for it.'],
    ['Privacy', 'Your progress stays in your browser and is never sent anywhere. Optional visit counting (GoatCounter, no cookies) and Google Analytics (cookies) run only if you allow them, and you can change your choice at any time. The full privacy notice is in Settings, under Privacy.'],
    ['Reset', 'Reset code puts the starter back. Reset data restores the original tables if you changed them with INSERT, UPDATE or DELETE. Both can be undone for 10 seconds.'],
-   ['Differences from a MySQL server', 'Division works as in MySQL: 7 / 2 is 3.5, and 100 * a / b keeps its decimals. Some PostgreSQL and SQL Server habits differ, so the model answers sometimes write 100.0, which works everywhere. Error messages and EXPLAIN output are worded differently from MySQL\u2019s. Stored procedures and triggers will be shown as reference cards in later modules.']].forEach(function (s) { p.appendChild(h('h2', { text: s[0] })); p.appendChild(h('p', { text: s[1] })); });
+   ['Differences from a MySQL server', 'Division works as in MySQL: 7 / 2 is 3.5, and 100 * a / b keeps its decimals. Some PostgreSQL and SQL Server habits differ, so the model answers sometimes write 100.0, which works everywhere. Error messages and EXPLAIN output are worded differently from MySQL\u2019s. WITH ROLLUP, UPDATE with JOIN, DELETE with LIMIT and ALTER TABLE ... MODIFY need a MySQL server; the editor tells you when you use one. Lengths such as VARCHAR(20) are not enforced. A real server also rejects a column in SELECT that is neither in GROUP BY nor inside COUNT, SUM or similar.']].forEach(function (s) { p.appendChild(h('h2', { text: s[0] })); p.appendChild(h('p', { text: s[1] })); });
   p.appendChild(h('h2', { text: 'Keyboard shortcuts' }));
   var t = h('table', { class: 'grid plain' }); var tb = h('tbody');
   [['Run', MOD_KEY + ' + Enter'], ['Check answer', MOD_KEY + ' + Shift + Enter'], ['Next hint', 'Alt + H'], ['Format SQL', 'Shift + Alt + F'], ['Autocomplete', 'Ctrl + Space'], ['Search', MOD_KEY + ' + K'], ['Leave the editor', 'Esc, then Tab']].forEach(function (r) { tb.appendChild(h('tr', null, h('td', { text: r[0] }), h('td', null, h('code', { text: r[1] })))); });

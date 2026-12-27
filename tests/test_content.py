@@ -150,3 +150,11 @@ def test_shared_links_get_a_title_description_and_image():
     png = open(os.path.join(ROOT, 'dist', 'og-image.png'), 'rb').read()
     assert png[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II', png[16:24]) == (1200, 627)
     assert len(png) < 5 * 1024 * 1024, 'LinkedIn rejects share images over 5 MB'
+
+
+def test_verifier_behaves_like_mysql():
+    from mysql_cases import CASES
+    out = subprocess.run([sys.executable, '-X', 'utf8', os.path.join(ROOT, 'scripts', 'build_content.py'), '--sql'], input=json.dumps([q for q, _ in CASES]),
+                         capture_output=True, text=True, encoding='utf-8', check=True).stdout
+    for (sql, want), got in zip(CASES, json.loads(out)):
+        assert (want in got if isinstance(want, str) else got == want), '%s\nwanted %r\ngot    %r' % (sql, want, got)

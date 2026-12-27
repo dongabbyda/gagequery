@@ -6,8 +6,8 @@ Writes  build/content.json        (bundled into the app by scripts/assemble.py)
         build/verify_report.json  (read by tests/test_content.py)
 Exits with status 1 if any example or exercise fails verification.
 """
-import hashlib, json, os, re, sqlite3, sys, datetime as dt
-from decimal import Decimal, ROUND_HALF_UP
+import calendar, hashlib, json, math, os, re, sqlite3, sys, datetime as dt
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, 'datasets')
@@ -75,10 +75,10 @@ DAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']
 def pd(s):
     if s is None:
         return None
-    m = re.match(r'(\d{4})[-/.](\d{2})[-/.](\d{2})(?:[ T](\d{2}):(\d{2}))?', str(s))
+    m = re.match(r'(\d{4})[-/.](\d{2})[-/.](\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?', str(s))
     if not m:
         return None
-    return dt.datetime(int(m[1]), int(m[2]), int(m[3]), int(m[4] or 0), int(m[5] or 0))
+    return dt.datetime(int(m[1]), int(m[2]), int(m[3]), int(m[4] or 0), int(m[5] or 0), int(m[6] or 0))
 
 
 def date_format(s, f):
@@ -100,10 +100,93 @@ def sql_round(x, n=0):
     return int(r) if int(n) <= 0 else r
 
 
+def iso(d, time=False):
+    return d.strftime('%Y-%m-%d %H:%M:%S' if time else '%Y-%m-%d')
+
+
+SECS = {'SECOND': 1, 'MINUTE': 60, 'HOUR': 3600, 'DAY': 86400, 'WEEK': 604800}
+MONS = {'MONTH': 1, 'QUARTER': 3, 'YEAR': 12}
+
+
+def shift_date(s, n, unit):
+    d = pd(s)
+    if d is None or n is None:
+        return None
+    n, unit = int(float(n)), unit.upper()
+    if unit in SECS:
+        d += dt.timedelta(seconds=n * SECS[unit])
+    else:
+        y, m = divmod(d.year * 12 + d.month - 1 + n * MONS[unit], 12)
+        d = d.replace(year=y, month=m + 1, day=min(d.day, calendar.monthrange(y, m + 1)[1]))
+    return iso(d, len(str(s)) > 10 or unit in ('SECOND', 'MINUTE', 'HOUR'))
+
+
+def stamp_diff(u, a, b):
+    x, y, u = pd(a), pd(b), u.upper()
+    if x is None or y is None:
+        return None
+    if u in SECS:
+        return int((y - x).total_seconds() / SECS[u])
+    lo, hi = min(x, y), max(x, y)
+    m = (hi.year - lo.year) * 12 + hi.month - lo.month - ((hi.day, hi.time()) < (lo.day, lo.time()))
+    return (m // MONS[u]) * (-1 if y < x else 1)
+
+
+def str_to_date(s, f):
+    if s is None or f is None:
+        return None
+    try:
+        return iso(dt.datetime.strptime(str(s).strip(), re.sub('%[icesM]', lambda m: {'%i': '%M', '%c': '%m', '%e': '%d', '%s': '%S', '%M': '%B'}[m[0]], f)), '%H' in f)
+    except ValueError:
+        return None
+
+
+def round_at(x, n, how):
+    if x is None or n is None:
+        return None
+    r = float(Decimal(format(float(x), '.12g')).quantize(Decimal(1).scaleb(-int(n)), rounding=how))
+    return int(r) if r.is_integer() else r
+
+
+def substring_index(s, d, n):
+    if s is None or d is None or n is None:
+        return None
+    p = str(s).split(d) if d else []
+    return d.join(p[:n] if n > 0 else p[n:]) if n else ''
+
+
+def pick(how):
+    return lambda *a: None if any(x is None for x in a) else how(a) if all(isinstance(x, (int, float)) for x in a) else how(a, key=str)
+
+
+def on_date(fn):
+    return lambda s: fn(pd(s)) if pd(s) else None
+
+
+def add_mysql_functions(c):
+    """The same extra functions as register() in src/engine.js."""
+    for name, n, fn in [
+        ('CURDATE', 0, lambda: '2025-12-31'), ('NOW', 0, lambda: '2025-12-31 00:00:00'), ('DATE_ADD', 3, shift_date),
+        ('DATE_SUB', 3, lambda s, n, u: None if n is None else shift_date(s, -float(n), u)), ('TIMESTAMPDIFF', 3, stamp_diff), ('STR_TO_DATE', 2, str_to_date),
+        ('LAST_DAY', 1, on_date(lambda d: iso(d.replace(day=calendar.monthrange(d.year, d.month)[1])))),
+        ('DAYOFWEEK', 1, on_date(lambda d: d.isoweekday() % 7 + 1)), ('WEEKDAY', 1, on_date(lambda d: d.weekday())),
+        ('DAYOFYEAR', 1, on_date(lambda d: d.timetuple().tm_yday)), ('WEEK', 1, on_date(lambda d: int(d.strftime('%U')))),
+        ('HOUR', 1, on_date(lambda d: d.hour)), ('MINUTE', 1, on_date(lambda d: d.minute)), ('SECOND', 1, on_date(lambda d: d.second)),
+        ('CHAR_LENGTH', 1, lambda s: None if s is None else len(str(s))), ('SUBSTRING_INDEX', 3, substring_index),
+        ('RPAD', 3, lambda s, n, p: None if s is None else (str(s) + str(p or ' ') * n)[:n]),
+        ('REGEXP', 2, lambda p, s: None if p is None or s is None else int(bool(re.search(p, str(s), re.I)))),
+        ('MOD', 2, lambda a, b: None if a is None or not b else a - b * int(a / b)), ('INTDIV', 2, lambda a, b: None if a is None or not b else int(a / b)),
+        ('CEILING', 1, lambda x: None if x is None else math.ceil(x)), ('TRUNCATE', 2, lambda x, n: round_at(x, n, ROUND_DOWN)),
+        ('FORMAT', 2, lambda x, n: None if x is None or n is None else format(Decimal(repr(float(round_at(x, n, ROUND_HALF_UP)))), ',.%df' % n)),
+        ('GREATEST', -1, pick(max)), ('LEAST', -1, pick(min))]:
+        c.create_function(name, n, fn)
+
+
 def connect(name):
     c = sqlite3.connect(':memory:', isolation_level=None)
     c.create_function('CONCAT', -1, lambda *a: None if any(x is None for x in a) else ''.join(str(int(x)) if isinstance(x, float) and x.is_integer() and False else str(x) for x in a))
     c.create_function('DATE_FORMAT', 2, date_format)
+    add_mysql_functions(c)
     c.create_function('YEAR', 1, lambda s: pd(s).year if pd(s) else None)
     c.create_function('MONTH', 1, lambda s: pd(s).month if pd(s) else None)
     c.create_function('DATEDIFF', 2, lambda a, b: (pd(a).date() - pd(b).date()).days if pd(a) and pd(b) else None)
@@ -120,12 +203,67 @@ def connect(name):
     return c
 
 
-QUOTED = re.compile(r"""('(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`)""")
+QUOTED = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`""")
+PAREN = r'\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)'
+OP = r'(?:\x01\d+\x02|' + PAREN + r'|\w+(?:\.\w+)?(?:' + PAREN + r')?)'
+UNIT = r'(SECOND|MINUTE|HOUR|DAY|WEEK|MONTH|QUARTER|YEAR)'
+AMOUNT = r'(-?' + OP + r'(?:\s*[*+-]\s*' + OP + r')*)'
+NOT_VALUE = re.compile(r'(SELECT|AS|BY|WHERE|AND|OR|NOT|ON|FROM|DISTINCT|ASC|DESC|WHEN|THEN|ELSE|IN|LIMIT|HAVING|UNION|JOIN|SET|ORDER|GROUP)$', re.I)
 
 
-def outside_quotes(sql, fn):
-    """Apply fn to the parts of a statement that are not inside quotes (same as outsideQuotes in src/engine.js)."""
-    return ''.join(p if i % 2 else fn(p) for i, p in enumerate(QUOTED.split(sql)))
+def group_concat(m):
+    g = re.match(r'\(\s*(DISTINCT\s+)?(.*?)(\s+ORDER\s+BY\s+.*?)?\s+SEPARATOR\s+(.+?)\s*\)$', m[1], re.I | re.S)
+    if not g:
+        return m[0]
+    if not g[1]:
+        return 'GROUP_CONCAT(%s, %s%s)' % (g[2], g[4], g[3] or '')
+    return "REPLACE(REPLACE(GROUP_CONCAT(DISTINCT REPLACE(%s, ',', CHAR(1))%s), ',', %s), CHAR(1), ',')" % (g[2], g[3] or '', g[4])
+
+
+def mysql_syntax(sql):
+    """MySQL syntax SQLite does not know. Must match mysqlSyntax() in src/engine.js."""
+    keep = []
+    def sub(pat, to, text, **k):
+        return re.sub(pat, to, text, flags=re.I | re.A, **k)
+    t = QUOTED.sub(lambda m: keep.append(m[0]) or '\x01%d\x02' % (len(keep) - 1), sql)
+    for pat, what in [(r'\bWITH\s+ROLLUP\b', 'WITH ROLLUP'), (r'^\s*UPDATE\b(?:(?!\bSET\b)[\s\S])*\bJOIN\b', 'UPDATE with JOIN'), (r'^\s*DELETE\s+\w+\s+FROM\b', 'DELETE with JOIN'),
+                      (r'^\s*(DELETE|UPDATE)\b[\s\S]*\bLIMIT\s+\d+\s*$', 'LIMIT in UPDATE or DELETE'), (r'^\s*ALTER\s+TABLE\b[\s\S]*\b(MODIFY|CHANGE)\b', 'ALTER TABLE ... MODIFY')]:
+        if re.search(pat, t, re.I):
+            raise ValueError(what + ' works in MySQL but is not available in GageQuery.')
+    t = sub(r'\bON\s+UPDATE\s+CURRENT_TIMESTAMP\b(\s*\(\s*\))?', '', t)
+    t = sub(r'\bDEFAULT\s+CURRENT_DATE\b(\s*\(\s*\))?', "DEFAULT '2025-12-31'", t)
+    t = sub(r'\bDEFAULT\s+(?:CURRENT_TIMESTAMP\b(\s*\(\s*\))?|NOW\s*\(\s*\))', "DEFAULT '2025-12-31 00:00:00'", t)
+    t = sub(r'\bCURRENT_DATE\b(\s*\(\s*\))?', 'CURDATE()', t)
+    t = sub(r'\bCURRENT_TIMESTAMP\b(\s*\(\s*\))?', 'NOW()', t)
+    t = sub(r'\bEXTRACT\s*\(\s*' + UNIT + r'\s+FROM\b', r'\1(', t)
+    t = sub(r'\bTIMESTAMPDIFF\s*\(\s*' + UNIT + r'\s*,', r"TIMESTAMPDIFF('\1',", t)
+    again = None
+    while again != t:
+        again = t
+        t = sub('(' + OP + r')\s*([+-])\s*INTERVAL\s+' + AMOUNT + r'\s+' + UNIT + r'\b', lambda m: "DATE_%s(%s, %s, '%s')" % ('ADD' if m[2] == '+' else 'SUB', m[1], m[3], m[4]), t, count=1)
+    t = sub(r',\s*INTERVAL\s+' + AMOUNT + r'\s+' + UNIT + r'\b', r", \1, '\2'", t)
+    t = sub(r'\bRLIKE\b', 'REGEXP', t.replace('&&', ' AND '))
+    t = sub(r'(\w+|[)\x02])\s+MOD\s+(?=(\w+|\x01))', lambda m: m[0] if NOT_VALUE.match(m[1]) or NOT_VALUE.match(m[2]) else m[1] + ' % ', t)
+    def div(m):
+        if NOT_VALUE.match(m[2]) or NOT_VALUE.match(m[3]):
+            return m[0]
+        if m[1]:
+            raise ValueError('GageQuery needs brackets here: write (a * b) DIV c, so it is clear what is divided.')
+        return 'INTDIV(%s, %s)' % (m[2], m[3])
+    again = None
+    while again != t:
+        again = t
+        t = sub(r'([*/%]\s*)?(' + OP + r')\s+DIV\s+(' + OP + ')', div, t, count=1)
+    t = t.replace('/', '*1.0/')   # MySQL division keeps decimals (7 / 2 = 3.5); SQLite drops them for whole numbers
+    t = sub(r'\bGROUP_CONCAT\s*(' + PAREN + ')', group_concat, t)
+    t = sub(r'^(\s*INSERT)\s+IGNORE\b(\s+INTO\b)?', r'\1 OR IGNORE INTO', t)
+    parts = re.split(r'\bON\s+DUPLICATE\s+KEY\s+UPDATE\b', t, maxsplit=1, flags=re.I)
+    if len(parts) == 2:
+        t = parts[0] + 'ON CONFLICT DO UPDATE SET' + sub(r'\bVALUES\s*\(\s*([^()\s]+)\s*\)', r'excluded.\1', parts[1])
+    if re.match(r'\s*CREATE\s+(TEMPORARY\s+)?TABLE\b', t, re.I):   # INTEGER keys number themselves in SQLite
+        t = sub(r'\b(?:TINY|SMALL|MEDIUM|BIG)?INT(?:EGER)?(?:\s*\(\s*\d+\s*\))?(?:\s+UNSIGNED)?(?=[^,]*\bAUTO_INCREMENT\b(?!\s*=))', 'INTEGER', t)
+    t = sub(r'\bAUTO_INCREMENT\b(\s*=\s*\d+)?', '', sub(r'\bENGINE\s*=\s*\w+', '', t))
+    return re.sub('\x01(\\d+)\x02', lambda m: keep[int(m[1])], t)
 
 
 def rewrite(st):
@@ -145,8 +283,7 @@ def rewrite(st):
     m = re.match(r'CREATE\s+OR\s+REPLACE\s+VIEW\s+(\w+)', t, re.I)
     if m:
         t = 'DROP VIEW IF EXISTS %s; ' % m.group(1) + re.sub(r'CREATE\s+OR\s+REPLACE\s+VIEW', 'CREATE VIEW', t, count=1, flags=re.I)
-    # MySQL division always keeps decimals (7 / 2 = 3.5); SQLite drops them when both sides are whole numbers.
-    return outside_quotes(t, lambda s: s.replace('/', '*1.0/'))
+    return mysql_syntax(t)
 
 
 def split_sql(sql):
@@ -190,6 +327,16 @@ def run(c, sql, quiet=False):
 
 # ---------------------------------------------------------------- concepts from the curriculum
 curr = json.load(open(os.path.join(ROOT, 'content', 'concepts.json'), encoding='utf-8'))
+
+
+if '--sql' in sys.argv:   # tests: run the queries on stdin (a JSON list) on ShopCorp, to compare with the browser engine
+    out = []
+    for q in json.load(sys.stdin):
+        try:
+            r = run(connect('sales'), q); out.append(r[1] if r else None)
+        except Exception as err:
+            out.append('ERROR ' + str(err))
+    print(json.dumps(out)); sys.exit()
 
 
 def split_def(text):
